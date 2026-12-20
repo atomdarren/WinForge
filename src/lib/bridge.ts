@@ -77,11 +77,15 @@ export async function scanMonthlyUpdates(params: {
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke<UpdateScanResult>('scan_monthly_updates', params);
   }
-  const label = params.osVersion.includes('26200')
-    ? 'Windows 11 Version 25H2'
-    : params.osVersion.includes('19045')
-      ? 'Windows 10 Version 22H2'
-      : 'Windows 11 Version 24H2';
+  const label = params.osVersion.includes('28000')
+    ? 'Windows 11 Version 26H1'
+    : params.osVersion.includes('26300')
+      ? 'Windows 11 Version 26H2'
+      : params.osVersion.includes('26200')
+        ? 'Windows 11 Version 25H2'
+        : params.osVersion.includes('19045')
+          ? 'Windows 10 Version 22H2'
+          : 'Windows 11 Version 24H2';
 
   return {
     detectedOsLabel: label,

@@ -67,6 +67,13 @@ pub fn parse_catalog_search_html(html: &str) -> Vec<CatalogUpdate> {
             && !lower_title.contains("dynamic cumulative")
             && !lower_title.contains("safe os");
 
+        // Clean Microsoft Catalog size cell (often formatted like "5112.3 MB 5360685387")
+        let size_re = Regex::new(r"(?i)^\s*([\d.,]+\s*(?:KB|MB|GB|TB|B))").unwrap();
+        let size_display = size_re
+            .captures(&cols[6])
+            .map(|c| c[1].to_string())
+            .unwrap_or_else(|| cols[6].clone());
+
         updates.push(CatalogUpdate {
             catalog_url: format!(
                 "https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid={}",
@@ -78,7 +85,7 @@ pub fn parse_catalog_search_html(html: &str) -> Vec<CatalogUpdate> {
             products: cols[2].clone(),
             classification: cols[3].clone(),
             last_updated: cols[4].clone(),
-            size_display: cols[6].clone(),
+            size_display,
             is_cumulative_os,
             is_preview,
         });
@@ -127,15 +134,16 @@ pub async fn scan_monthly_updates(
 ) -> Result<UpdateScanResult, String> {
     let detected_os_label = detect_os_release_label(os_version, edition_name);
     let arch_term = match arch.to_ascii_lowercase().as_str() {
-        "arm64" | "aarch64" => "ARM64-based Systems",
+        "arm64" | "aarch64" => "arm64-based Systems",
         "x86" => "x86-based Systems",
         _ => "x64-based Systems",
     };
 
-    let search_query = format!(
-        "Cumulative Update for {} for {}",
-        detected_os_label, arch_term
-    );
+    // Microsoft Update Catalog titles use "Windows 11, version 26H2 for x64-based Systems" (with comma)
+    // and older releases use "Windows 10 Version 22H2 for x64-based Systems".
+    // Dropping punctuation around "Version" ensures Catalog search matches both styles reliably.
+    let catalog_os_term = detected_os_label.replace(" Version ", " ");
+    let search_query = format!("Cumulative Update {} {}", catalog_os_term, arch_term);
 
     let client = reqwest::Client::builder()
         .user_agent(CATALOG_USER_AGENT)

@@ -188,6 +188,8 @@ export const OFFICE_CHANNELS = [
 ] as const;
 
 export const OS_RELEASE_TARGETS = [
+  { version: '10.0.26300', label: 'Windows 11 Version 26H2', edition: 'Windows 11 Pro' },
+  { version: '10.0.28000', label: 'Windows 11 Version 26H1', edition: 'Windows 11 Pro' },
   { version: '10.0.26200', label: 'Windows 11 Version 25H2', edition: 'Windows 11 Pro' },
   { version: '10.0.26100', label: 'Windows 11 Version 24H2', edition: 'Windows 11 Pro' },
   { version: '10.0.22631', label: 'Windows 11 Version 23H2', edition: 'Windows 11 Pro' },

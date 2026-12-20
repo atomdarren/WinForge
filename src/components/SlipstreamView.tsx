@@ -76,8 +76,19 @@ export function SlipstreamView({
   const [showOfficeXml, setShowOfficeXml] = useState(false);
 
   // Monthly Cumulative Update scanner state
-  const [targetOsIdx, setTargetOsIdx] = useState(1); // default Windows 11 24H2 when no ISO inspected
-  const [targetArch, setTargetArch] = useState<'x64' | 'arm64'>('x64');
+  const detectedTargetIdx = inspection
+    ? Math.max(
+        0,
+        OS_RELEASE_TARGETS.findIndex(
+          (t) => t.label.toLowerCase() === inspection.detectedOsLabel.toLowerCase()
+        )
+      )
+    : 0;
+  const [overrideOsIdx, setOverrideOsIdx] = useState<number | null>(null);
+  const [overrideArch, setOverrideArch] = useState<'x64' | 'arm64' | null>(null);
+  const activeOsIdx = overrideOsIdx ?? detectedTargetIdx;
+  const activeArch: 'x64' | 'arm64' =
+    overrideArch ?? (inspection?.detectedArch?.toLowerCase() === 'arm64' ? 'arm64' : 'x64');
   const [includePreview, setIncludePreview] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<UpdateScanResult | null>(null);
@@ -105,13 +116,18 @@ export function SlipstreamView({
     setScanning(true);
     setScanError(null);
     try {
-      const manualTarget = OS_RELEASE_TARGETS[targetOsIdx] ?? OS_RELEASE_TARGETS[1];
-      const osVersion = inspection?.detectedVersion || manualTarget.version;
-      const arch = inspection?.detectedArch || targetArch;
+      const selectedTarget = OS_RELEASE_TARGETS[activeOsIdx] ?? OS_RELEASE_TARGETS[0];
+      const osVersion =
+        overrideOsIdx !== null
+          ? selectedTarget.version
+          : inspection?.detectedVersion || selectedTarget.version;
+      const arch = activeArch;
       const editionName =
-        inspection?.indexes.find((i) => i.index === config.source.selectedIndex)?.name ||
-        config.source.selectedEditionName ||
-        manualTarget.edition;
+        overrideOsIdx !== null
+          ? selectedTarget.edition
+          : inspection?.indexes.find((i) => i.index === config.source.selectedIndex)?.name ||
+            config.source.selectedEditionName ||
+            selectedTarget.edition;
 
       const res = await scanMonthlyUpdates({
         osVersion,
@@ -289,37 +305,35 @@ export function SlipstreamView({
             marginBottom: 14,
           }}
         >
-          {!inspection && (
-            <>
-              <div className="field" style={{ minWidth: 230, flex: 1 }}>
-                <label htmlFor="manual-os-select">Target Windows Release</label>
-                <select
-                  id="manual-os-select"
-                  className="select"
-                  value={targetOsIdx}
-                  onChange={(e) => setTargetOsIdx(Number(e.target.value))}
-                >
-                  {OS_RELEASE_TARGETS.map((t, i) => (
-                    <option key={`${t.label}-${i}`} value={i}>
-                      {t.label} (Build {t.version})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field" style={{ width: 130 }}>
-                <label htmlFor="manual-arch-select">Architecture</label>
-                <select
-                  id="manual-arch-select"
-                  className="select"
-                  value={targetArch}
-                  onChange={(e) => setTargetArch(e.target.value as 'x64' | 'arm64')}
-                >
-                  <option value="x64">x64</option>
-                  <option value="arm64">ARM64</option>
-                </select>
-              </div>
-            </>
-          )}
+          <div className="field" style={{ minWidth: 240, flex: 1 }}>
+            <label htmlFor="manual-os-select">
+              Target Windows Release {inspection && overrideOsIdx === null ? '(Auto-detected from ISO)' : ''}
+            </label>
+            <select
+              id="manual-os-select"
+              className="select"
+              value={activeOsIdx}
+              onChange={(e) => setOverrideOsIdx(Number(e.target.value))}
+            >
+              {OS_RELEASE_TARGETS.map((t, i) => (
+                <option key={`${t.label}-${i}`} value={i}>
+                  {t.label} (Build {t.version})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field" style={{ width: 130 }}>
+            <label htmlFor="manual-arch-select">Architecture</label>
+            <select
+              id="manual-arch-select"
+              className="select"
+              value={activeArch}
+              onChange={(e) => setOverrideArch(e.target.value as 'x64' | 'arm64')}
+            >
+              <option value="x64">x64</option>
+              <option value="arm64">ARM64</option>
+            </select>
+          </div>
 
           <label
             style={{
