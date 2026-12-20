@@ -1,0 +1,119 @@
+pub mod builder;
+pub mod env;
+pub mod models;
+pub mod presets;
+pub mod scripts;
+pub mod unattend;
+pub mod wim;
+
+use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use tauri::{AppHandle, State};
+
+use crate::models::{
+    ExportBundleResult, GeneratedArtifacts, HostEnvironment, ProjectConfig, SourceInspection,
+};
+
+pub struct BuildState {
+    pub cancel_flag: Arc<AtomicBool>,
+    pub is_running: Arc<AtomicBool>,
+}
+
+impl Default for BuildState {
+    fn default() -> Self {
+        Self {
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            is_running: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+#[tauri::command]
+fn detect_environment() -> HostEnvironment {
+    env::detect_host_environment()
+}
+
+#[tauri::command]
+fn get_default_config() -> ProjectConfig {
+    presets::default_project_config()
+}
+
+#[tauri::command]
+fn inspect_source(source_path: String) -> Result<SourceInspection, String> {
+    wim::inspect_source_file(&source_path)
+}
+
+#[tauri::command]
+fn generate_artifacts(config: ProjectConfig) -> GeneratedArtifacts {
+    scripts::generate_all_artifacts(&config)
+}
+
+#[tauri::command]
+fn export_build_bundle(
+    config: ProjectConfig,
+    target_dir: String,
+) -> Result<ExportBundleResult, String> {
+    builder::export_bundle_to_dir(&config, &target_dir)
+}
+
+#[tauri::command]
+fn save_profile(config: ProjectConfig, file_path: String) -> Result<String, String> {
+    let json = serde_json::to_string_pretty(&config)
+        .map_err(|e| format!("Failed serializing profile: {}", e))?;
+    fs::write(&file_path, json).map_err(|e| format!("Failed writing profile: {}", e))?;
+    Ok(file_path)
+}
+
+#[tauri::command]
+fn load_profile(file_path: String) -> Result<ProjectConfig, String> {
+    let content =
+        fs::read_to_string(&file_path).map_err(|e| format!("Failed reading profile: {}", e))?;
+    serde_json::from_str(&content).map_err(|e| format!("Invalid profile JSON: {}", e))
+}
+
+#[tauri::command]
+async fn start_build(
+    app: AppHandle,
+    state: State<'_, BuildState>,
+    config: ProjectConfig,
+) -> Result<String, String> {
+    if state.is_running.swap(true, Ordering::SeqCst) {
+        return Err("A build is already running.".into());
+    }
+    state.cancel_flag.store(false, Ordering::SeqCst);
+
+    let cancel = Arc::clone(&state.cancel_flag);
+    let running = Arc::clone(&state.is_running);
+
+    let result = builder::run_build_pipeline(app, config, cancel).await;
+    running.store(false, Ordering::SeqCst);
+    result
+}
+
+#[tauri::command]
+fn cancel_build(state: State<'_, BuildState>) -> bool {
+    state.cancel_flag.store(true, Ordering::SeqCst);
+    true
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(BuildState::default())
+        .invoke_handler(tauri::generate_handler![
+            detect_environment,
+            get_default_config,
+            inspect_source,
+            generate_artifacts,
+            export_build_bundle,
+            save_profile,
+            load_profile,
+            start_build,
+            cancel_build,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running WinForge Tauri application");
+}
