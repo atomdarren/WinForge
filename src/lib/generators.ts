@@ -426,14 +426,18 @@ export function generateArtifactsLocal(cfg: ProjectConfig): GeneratedArtifacts {
     "$ErrorActionPreference = 'Stop'",
     'Write-Host "[WinForge] Loading offline registry hives from $MountDir..."',
     '',
-    'function Invoke-Reg([string]$CmdLine) {',
+    'function Invoke-RegLoad([string]$CmdLine) {',
     "  $p = Start-Process -FilePath 'reg.exe' -ArgumentList $CmdLine -NoNewWindow -Wait -PassThru",
-    '  if ($p.ExitCode -ne 0) { throw "reg.exe failed (exit $($p.ExitCode)): $CmdLine" }',
+    '  if ($p.ExitCode -ne 0) { throw "reg.exe load failed (exit $($p.ExitCode)): $CmdLine" }',
+    '}',
+    'function Invoke-RegTweak([string]$CmdLine) {',
+    "  $p = Start-Process -FilePath 'reg.exe' -ArgumentList $CmdLine -NoNewWindow -Wait -PassThru",
+    '  if ($p.ExitCode -ne 0) { Write-Warning "[WinForge] Skipped protected offline key (will apply at SetupComplete as SYSTEM): $CmdLine" }',
     '}',
     '',
-    'Invoke-Reg "load HKLM\\WIM_SOFTWARE `"$MountDir\\Windows\\System32\\config\\SOFTWARE`""',
-    'Invoke-Reg "load HKLM\\WIM_SYSTEM `"$MountDir\\Windows\\System32\\config\\SYSTEM`""',
-    'Invoke-Reg "load HKLM\\WIM_DEFAULT `"$MountDir\\Users\\Default\\NTUSER.DAT`""',
+    'Invoke-RegLoad "load HKLM\\WIM_SOFTWARE `"$MountDir\\Windows\\System32\\config\\SOFTWARE`""',
+    'Invoke-RegLoad "load HKLM\\WIM_SYSTEM `"$MountDir\\Windows\\System32\\config\\SYSTEM`""',
+    'Invoke-RegLoad "load HKLM\\WIM_DEFAULT `"$MountDir\\Users\\Default\\NTUSER.DAT`""',
     '',
     'try {',
   ];
@@ -448,9 +452,9 @@ export function generateArtifactsLocal(cfg: ProjectConfig): GeneratedArtifacts {
     for (const op of ops) {
       const fullKey = `HKLM\\WIM_${op.hive}\\${op.key}`;
       if (!op.name) {
-        regLines.push(`  Invoke-Reg 'add "${fullKey}" /ve /t ${op.regType} /d "${op.value}" /f'`);
+        regLines.push(`  Invoke-RegTweak 'add "${fullKey}" /ve /t ${op.regType} /d "${op.value}" /f'`);
       } else {
-        regLines.push(`  Invoke-Reg 'add "${fullKey}" /v "${op.name}" /t ${op.regType} /d "${op.value}" /f'`);
+        regLines.push(`  Invoke-RegTweak 'add "${fullKey}" /v "${op.name}" /t ${op.regType} /d "${op.value}" /f'`);
       }
     }
   }

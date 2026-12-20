@@ -69,7 +69,37 @@ async fn run_streaming_cmd(
                 if trimmed.is_empty() {
                     continue;
                 }
-                // Collapse noisy DISM progress bar frames (`[==== 23.0% ====]`) to 20% intervals
+                // Detect live build stage headers (`==> [N/8] ...`) and emit structured progress events
+                if let Some(rest) = trimmed.strip_prefix("==> [") {
+                    if let Some((nums, label_part)) = rest.split_once(']') {
+                        if let Some((n_str, tot_str)) = nums.split_once('/') {
+                            if let (Ok(step_n), Ok(tot_n)) = (n_str.parse::<usize>(), tot_str.parse::<usize>()) {
+                                let label = label_part.trim();
+                                let pct: u8 = match step_n {
+                                    1 => 8,
+                                    2 => 16,
+                                    3 => 28,
+                                    4 => 42,
+                                    5 => 56,
+                                    6 => 76,
+                                    7 => 85,
+                                    8 => 94,
+                                    _ => 50,
+                                };
+                                emit_progress(
+                                    &app_out,
+                                    step_n,
+                                    tot_n,
+                                    &format!("stage-{}", step_n),
+                                    label,
+                                    pct,
+                                    "running",
+                                );
+                            }
+                        }
+                    }
+                }
+                // Collapse noisy DISM progress bar frames (`[==== 23.0% ====]`) to 20% intervals (including deduplicating 100.0%)
                 if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.contains('%') {
                     let pct_num: Option<f32> = trimmed
                         .split('%')
@@ -87,7 +117,7 @@ async fn run_streaming_cmd(
                         });
                     if let Some(p) = pct_num {
                         let bucket = (p / 20.0).floor() as i32;
-                        if bucket == last_bucket && p < 99.9 {
+                        if bucket == last_bucket {
                             continue;
                         }
                         last_bucket = bucket;

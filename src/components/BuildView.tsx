@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  AudioLines,
   Copy,
   Download,
   FileCode2,
@@ -9,6 +10,8 @@ import {
   Square,
   Terminal,
   Trash2,
+  Volume2,
+  VolumeX,
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
@@ -21,6 +24,7 @@ import {
   startNativeBuild,
 } from '../lib/bridge';
 import { generateArtifactsLocal } from '../lib/generators';
+import { testFuturisticVoice } from '../lib/voice';
 import type {
   BuildLogEvent,
   BuildProgressEvent,
@@ -33,6 +37,8 @@ interface BuildViewProps {
   hostEnv: HostEnvironment | null;
   progress: BuildProgressEvent;
   logs: BuildLogEvent[];
+  voiceEnabled: boolean;
+  onToggleVoice: () => void;
   onPushLog: (level: BuildLogEvent['level'], message: string) => void;
   onSetProgress: (p: BuildProgressEvent) => void;
   onClearLogs: () => void;
@@ -62,6 +68,8 @@ export function BuildView({
   hostEnv,
   progress,
   logs,
+  voiceEnabled,
+  onToggleVoice,
   onPushLog,
   onSetProgress,
   onClearLogs,
@@ -325,7 +333,29 @@ export function BuildView({
               <span className="tag accent mono">{progress.percent}%</span>
             )}
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              id="btn-toggle-voice"
+              type="button"
+              className={`btn btn-sm ${voiceEnabled ? 'btn-primary' : ''}`}
+              onClick={onToggleVoice}
+              title="Toggle futuristic voice announcements as each build stage completes"
+            >
+              {voiceEnabled ? <Volume2 size={12} /> : <VolumeX size={12} />}
+              {voiceEnabled ? 'AI Voice: On' : 'AI Voice: Off'}
+            </button>
+            <button
+              id="btn-test-voice"
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                testFuturisticVoice();
+                onNotify('Playing futuristic telemetry voice test');
+              }}
+              title="Preview futuristic chime & voice announcement"
+            >
+              <AudioLines size={12} /> Test Voice
+            </button>
             <button
               type="button"
               className="btn btn-sm"

@@ -26,6 +26,7 @@ import {
   saveProfileFile,
   subscribeBuildEvents,
 } from './lib/bridge';
+import { announceBuildProgress } from './lib/voice';
 import type {
   BuildLogEvent,
   BuildProgressEvent,
@@ -51,6 +52,7 @@ function nowTime(): string {
 
 export function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [activeTab, setActiveTab] = useState<WorkflowTab>('source');
   const [config, setConfig] = useState<ProjectConfig>(() => createDefaultProjectConfig());
   const [hostEnv, setHostEnv] = useState<HostEnvironment | null>(null);
@@ -60,7 +62,7 @@ export function App() {
   const [logs, setLogs] = useState<BuildLogEvent[]>([]);
   const [progress, setProgress] = useState<BuildProgressEvent>({
     stepIndex: 0,
-    totalSteps: 7,
+    totalSteps: 8,
     stepId: 'idle',
     stepLabel: '',
     percent: 0,
@@ -69,6 +71,21 @@ export function App() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const voiceEnabledRef = useRef(voiceEnabled);
+  const lastAnnouncedKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    voiceEnabledRef.current = voiceEnabled;
+  }, [voiceEnabled]);
+
+  const handleProgressUpdate = useCallback((evt: BuildProgressEvent) => {
+    setProgress(evt);
+    const key = `${evt.stepId}:${evt.status}`;
+    if (voiceEnabledRef.current && evt.status !== 'idle' && key !== lastAnnouncedKeyRef.current) {
+      lastAnnouncedKeyRef.current = key;
+      announceBuildProgress(evt);
+    }
+  }, []);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -104,7 +121,7 @@ export function App() {
     let unlisten = () => {};
     void subscribeBuildEvents(
       (evt) => setLogs((prev) => [...prev, evt]),
-      (evt) => setProgress(evt)
+      (evt) => handleProgressUpdate(evt)
     ).then((fn) => {
       unlisten = fn;
     });
@@ -112,7 +129,7 @@ export function App() {
       active = false;
       unlisten();
     };
-  }, []);
+  }, [handleProgressUpdate]);
 
   const handleInspectSource = async (path: string) => {
     if (!path.trim()) return;
@@ -344,9 +361,19 @@ export function App() {
                 hostEnv={hostEnv}
                 progress={progress}
                 logs={logs}
+                voiceEnabled={voiceEnabled}
+                onToggleVoice={() => {
+                  setVoiceEnabled((v) => {
+                    notify(!v ? 'Futuristic AI voice announcements enabled' : 'AI voice muted');
+                    return !v;
+                  });
+                }}
                 onPushLog={pushLog}
-                onSetProgress={setProgress}
-                onClearLogs={() => setLogs([])}
+                onSetProgress={handleProgressUpdate}
+                onClearLogs={() => {
+                  lastAnnouncedKeyRef.current = '';
+                  setLogs([]);
+                }}
                 onBack={() => goStep(-1)}
                 onNotify={notify}
               />

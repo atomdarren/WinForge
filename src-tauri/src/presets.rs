@@ -213,14 +213,24 @@ pub fn tweak_registry_ops(tweak_id: &str) -> Vec<TweakRegOp> {
             reg_type: "REG_DWORD",
             value: "1",
         }],
-        "disable_widgets" => vec![TweakRegOp {
-            id: "disable_widgets",
-            hive: "SOFTWARE",
-            key: r"Policies\Microsoft\Dsh",
-            name: "AllowNewsAndInterests",
-            reg_type: "REG_DWORD",
-            value: "0",
-        }],
+        "disable_widgets" => vec![
+            TweakRegOp {
+                id: "disable_widgets",
+                hive: "DEFAULT",
+                key: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+                name: "TaskbarDa",
+                reg_type: "REG_DWORD",
+                value: "0",
+            },
+            TweakRegOp {
+                id: "disable_widgets",
+                hive: "SOFTWARE",
+                key: r"Policies\Microsoft\Dsh",
+                name: "AllowNewsAndInterests",
+                reg_type: "REG_DWORD",
+                value: "0",
+            },
+        ],
         "disable_chat_icon" => vec![TweakRegOp {
             id: "disable_chat_icon",
             hive: "DEFAULT",

@@ -38,6 +38,12 @@ pub fn generate_setup_complete_cmd(cfg: &ProjectConfig) -> String {
         lines.push(String::new());
     }
 
+    if cfg.tweaks.enabled_tweaks.iter().any(|t| t == "disable_widgets") {
+        lines.push("rem Apply Widgets policy as SYSTEM (avoids offline TrustedInstaller ACL lock)".into());
+        lines.push("reg add \"HKLM\\SOFTWARE\\Policies\\Microsoft\\Dsh\" /v AllowNewsAndInterests /t REG_DWORD /d 0 /f >nul 2>&1".into());
+        lines.push(String::new());
+    }
+
     if cfg.office.enabled && cfg.office.install_mode == "offline_iso" {
         lines.push(format!(
             "rem Install Microsoft 365 Apps offline ({}, licensing: {})",
@@ -249,14 +255,18 @@ pub fn generate_offline_registry_ps1(cfg: &ProjectConfig) -> String {
         "$ErrorActionPreference = 'Stop'".to_string(),
         "Write-Host \"[WinForge] Loading offline registry hives from $MountDir...\"".to_string(),
         String::new(),
-        "function Invoke-Reg([string]$CmdLine) {".to_string(),
+        "function Invoke-RegLoad([string]$CmdLine) {".to_string(),
         "  $p = Start-Process -FilePath 'reg.exe' -ArgumentList $CmdLine -NoNewWindow -Wait -PassThru".to_string(),
-        "  if ($p.ExitCode -ne 0) { throw \"reg.exe failed (exit $($p.ExitCode)): $CmdLine\" }".to_string(),
+        "  if ($p.ExitCode -ne 0) { throw \"reg.exe load failed (exit $($p.ExitCode)): $CmdLine\" }".to_string(),
+        "}".to_string(),
+        "function Invoke-RegTweak([string]$CmdLine) {".to_string(),
+        "  $p = Start-Process -FilePath 'reg.exe' -ArgumentList $CmdLine -NoNewWindow -Wait -PassThru".to_string(),
+        "  if ($p.ExitCode -ne 0) { Write-Warning \"[WinForge] Skipped protected offline key (will apply at SetupComplete as SYSTEM): $CmdLine\" }".to_string(),
         "}".to_string(),
         String::new(),
-        "Invoke-Reg \"load HKLM\\WIM_SOFTWARE `\"$MountDir\\Windows\\System32\\config\\SOFTWARE`\"\"".to_string(),
-        "Invoke-Reg \"load HKLM\\WIM_SYSTEM `\"$MountDir\\Windows\\System32\\config\\SYSTEM`\"\"".to_string(),
-        "Invoke-Reg \"load HKLM\\WIM_DEFAULT `\"$MountDir\\Users\\Default\\NTUSER.DAT`\"\"".to_string(),
+        "Invoke-RegLoad \"load HKLM\\WIM_SOFTWARE `\"$MountDir\\Windows\\System32\\config\\SOFTWARE`\"\"".to_string(),
+        "Invoke-RegLoad \"load HKLM\\WIM_SYSTEM `\"$MountDir\\Windows\\System32\\config\\SYSTEM`\"\"".to_string(),
+        "Invoke-RegLoad \"load HKLM\\WIM_DEFAULT `\"$MountDir\\Users\\Default\\NTUSER.DAT`\"\"".to_string(),
         String::new(),
         "try {".to_string(),
     ];
@@ -278,12 +288,12 @@ pub fn generate_offline_registry_ps1(cfg: &ProjectConfig) -> String {
             let full_key = format!("HKLM\\WIM_{}\\{}", op.hive, op.key);
             if op.name.is_empty() {
                 lines.push(format!(
-                    "  Invoke-Reg 'add \"{}\" /ve /t {} /d \"{}\" /f'",
+                    "  Invoke-RegTweak 'add \"{}\" /ve /t {} /d \"{}\" /f'",
                     full_key, op.reg_type, op.value
                 ));
             } else {
                 lines.push(format!(
-                    "  Invoke-Reg 'add \"{}\" /v \"{}\" /t {} /d \"{}\" /f'",
+                    "  Invoke-RegTweak 'add \"{}\" /v \"{}\" /t {} /d \"{}\" /f'",
                     full_key, op.name, op.reg_type, op.value
                 ));
             }
