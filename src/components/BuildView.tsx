@@ -26,7 +26,7 @@ import {
   startNativeBuild,
 } from '../lib/bridge';
 import { generateArtifactsLocal } from '../lib/generators';
-import { testFuturisticVoice } from '../lib/voice';
+import { BUILD_PHASES, testProtossVoice } from '../lib/voice';
 import type {
   BuildLogEvent,
   BuildProgressEvent,
@@ -122,74 +122,85 @@ export function BuildView({
 
     const stages: Array<{ id: string; label: string; pct: number; cmds: string[] }> = [
       {
-        id: 'validate',
-        label: 'Validating ISO source & generating script bundle',
-        pct: 12,
+        id: 'stage-1',
+        label: 'Phase 1/8: Preparing workspace directories',
+        pct: 10,
         cmds: [
           `Project: ${config.projectName} | Target Edition: #${config.source.selectedIndex} (${config.source.selectedEditionName})`,
-          'Generated autounattend.xml, SetupComplete.cmd, FirstLogon.ps1, offline-registry.ps1, build-iso.ps1',
+          'Generated autounattend.xml, SetupComplete.cmd, FirstLogon.ps1, offline-registry.ps1, master-iso.ps1, build-iso.ps1',
         ],
       },
       {
-        id: 'extract',
-        label: 'Extracting base Windows ISO to workspace',
-        pct: 28,
+        id: 'stage-2',
+        label: 'Phase 2/8: Extracting base Windows ISO',
+        pct: 22,
         cmds: [
-          `$ Mount-DiskImage -ImagePath "${config.source.sourcePath || 'C:\\ISOs\\Win11_24H2_English_x64.iso'}"`,
+          `$ Mount-DiskImage -ImagePath "${config.source.sourcePath || 'C:\\ISOs\\Win11_26H2_English_x64.iso'}"`,
           `$ robocopy E:\\ "${config.source.workDir}\\iso" /E /NFL /NDL`,
         ],
       },
       {
-        id: 'export',
-        label: 'Exporting selected WIM edition index',
-        pct: 46,
+        id: 'stage-3',
+        label: 'Phase 3/8: Exporting selected Windows edition',
+        pct: 36,
         cmds: [
           `$ dism.exe /Export-Image /SourceIndex:${config.source.selectedIndex} /DestinationImageFile:"${config.source.workDir}\\install_work.wim" /Compress:max`,
           'Exported single-edition WIM (100% integrity verified)',
         ],
       },
       {
-        id: 'mount',
-        label: 'Mounting WIM & applying Appx debloat + optional features',
-        pct: 64,
+        id: 'stage-4',
+        label: 'Phase 4/8: Mounting WIM image via DISM',
+        pct: 48,
         cmds: [
           `$ dism.exe /Mount-Wim /WimFile:"${config.source.workDir}\\install_work.wim" /Index:1 /MountDir:"${config.source.workDir}\\mount"`,
-          `Queued ${config.debloat.removeAppxPackages.length} provisioned Appx removals, +${config.debloat.enableFeatures.length}/-${config.debloat.disableFeatures.length} features`,
+          'Mounted offline Windows image cleanly',
         ],
       },
       {
-        id: 'tweaks',
-        label: 'Patching offline registry hives & slipstreaming drivers/updates',
-        pct: 80,
+        id: 'stage-5',
+        label: 'Phase 5/8: Applying debloat, features, drivers & monthly updates',
+        pct: 64,
+        cmds: [
+          `Queued ${config.debloat.removeAppxPackages.length} provisioned Appx removals, +${config.debloat.enableFeatures.length}/-${config.debloat.disableFeatures.length} features`,
+          `Drivers: ${config.slipstream.driverFolders.length} folders | Updates: ${config.slipstream.updatePackages.length} pkgs | Office 365: ${config.office.enabled ? config.office.licensingMode : 'off'}`,
+        ],
+      },
+      {
+        id: 'stage-6',
+        label: 'Phase 6/8: Patching offline registry hives',
+        pct: 76,
         cmds: [
           `$ offline-registry.ps1 -MountDir "${config.source.workDir}\\mount" (${config.tweaks.enabledTweaks.length} tweaks)`,
-          `Drivers: ${config.slipstream.driverFolders.length} folders | Updates: ${config.slipstream.updatePackages.length} pkgs | Apps: ${config.slipstream.customApps.length} staged + ${config.slipstream.wingetPackages.length} winget`,
+          'Offline SOFTWARE, SYSTEM, and Default NTUSER.DAT hives patched & unloaded',
         ],
       },
       {
-        id: 'commit',
-        label: 'Committing WIM & injecting autounattend.xml + $OEM$',
-        pct: 91,
+        id: 'stage-7',
+        label: 'Phase 7/8: Committing WIM & compressing final image',
+        pct: 88,
         cmds: [
           `$ dism.exe /Unmount-Wim /MountDir:"${config.source.workDir}\\mount" /Commit`,
           `Injected autounattend.xml (${config.unattend.enabled ? 'enabled' : 'disabled'}) & sources\\$OEM$\\$$\\Setup\\Scripts`,
         ],
       },
       {
-        id: 'iso',
-        label: 'Mastering dual-boot BIOS + UEFI ISO via oscdimg',
-        pct: 100,
+        id: 'stage-8',
+        label: 'Phase 8/8: Mastering bootable BIOS + UEFI ISO',
+        pct: 96,
         cmds: [
-          `$ oscdimg.exe -m -o -u2 -udfver102 -l"${config.output.volumeLabel}" -bootdata:2#p0,e,betfsboot.com#pEF,e,b${config.output.noPromptBoot ? 'efisys_noprompt.bin' : 'efisys.bin'} "${config.source.workDir}\\iso" "${config.output.outputIsoPath}"`,
-          `Dry-run complete! Ready for native execution on Windows or Export Build Bundle.`,
+          `$ master-iso.ps1 -IsoExtract "${config.source.workDir}\\iso" -OutputIso "${config.output.outputIsoPath}" -VolumeLabel "${config.output.volumeLabel}"`,
+          'Uses Windows ADK oscdimg.exe if installed, otherwise built-in Windows IMAPI2 (zero ADK needed)',
         ],
       },
     ];
 
+    const stepDelayMs = voiceEnabled ? 3400 : 420;
+
     for (let i = 0; i < stages.length; i++) {
       if (simAbortRef.current) {
         onSetProgress({
-          stepIndex: i,
+          stepIndex: i + 1,
           totalSteps: stages.length,
           stepId: 'cancelled',
           stepLabel: 'Dry-run cancelled',
@@ -207,16 +218,28 @@ export function BuildView({
         stepId: st.id,
         stepLabel: st.label,
         percent: st.pct,
-        status: i === stages.length - 1 ? 'completed' : 'running',
+        status: 'running',
       });
       for (const line of st.cmds) {
-        onPushLog(line.startsWith('$') ? 'cmd' : i === stages.length - 1 ? 'success' : 'info', line);
+        onPushLog(line.startsWith('$') ? 'cmd' : 'info', line);
       }
-      await new Promise((r) => setTimeout(r, 380));
+      await new Promise((r) => setTimeout(r, stepDelayMs));
+    }
+
+    if (!simAbortRef.current) {
+      onSetProgress({
+        stepIndex: stages.length,
+        totalSteps: stages.length,
+        stepId: 'done',
+        stepLabel: 'All 8 phases complete — Dry-run validated',
+        percent: 100,
+        status: 'completed',
+      });
+      onPushLog('success', 'All 8 phases validated! Ready for native execution on Windows.');
+      onNotify('Pipeline dry-run validated all 8 build phases');
     }
 
     setRunning(false);
-    onNotify('Pipeline dry-run validated all 7 build stages');
   };
 
   const handleStartBuild = async () => {
@@ -228,7 +251,7 @@ export function BuildView({
     onClearLogs();
     onSetProgress({
       stepIndex: 0,
-      totalSteps: 7,
+      totalSteps: 8,
       stepId: 'init',
       stepLabel: 'Launching Rust ISO/WIM pipeline...',
       percent: 4,
@@ -242,7 +265,7 @@ export function BuildView({
       onPushLog('error', msg);
       onSetProgress({
         stepIndex: progress.stepIndex,
-        totalSteps: 7,
+        totalSteps: 8,
         stepId: 'error',
         stepLabel: msg,
         percent: progress.percent,
@@ -268,8 +291,8 @@ export function BuildView({
     onSetProgress({
       stepIndex: 8,
       totalSteps: 8,
-      stepId: 'stage-8',
-      stepLabel: 'Mastering bootable ISO from existing workspace...',
+      stepId: 'master-only',
+      stepLabel: 'Phase 8/8: Mastering bootable ISO from existing workspace...',
       percent: 90,
       status: 'running',
     });
@@ -392,22 +415,22 @@ export function BuildView({
               type="button"
               className={`btn btn-sm ${voiceEnabled ? 'btn-primary' : ''}`}
               onClick={onToggleVoice}
-              title="Toggle futuristic voice announcements as each build stage completes"
+              title="Toggle StarCraft Protoss voice announcements as each build phase completes"
             >
               {voiceEnabled ? <Volume2 size={12} /> : <VolumeX size={12} />}
-              {voiceEnabled ? 'AI Voice: On' : 'AI Voice: Off'}
+              {voiceEnabled ? 'Protoss Voice: On' : 'Protoss Voice: Off'}
             </button>
             <button
               id="btn-test-voice"
               type="button"
               className="btn btn-sm"
               onClick={() => {
-                testFuturisticVoice();
-                onNotify('Playing futuristic telemetry voice test');
+                testProtossVoice();
+                onNotify('Channeling Protoss voice through the Khala...');
               }}
-              title="Preview futuristic chime & voice announcement"
+              title="Preview Protoss Khala psionic chime & voice announcement"
             >
-              <AudioLines size={12} /> Test Voice
+              <AudioLines size={12} /> Test Protoss Voice
             </button>
             <button
               type="button"
@@ -456,6 +479,39 @@ export function BuildView({
               style={{ width: `${progress.percent}%` }}
             />
           </div>
+        </div>
+
+        <div className="phase-grid" aria-label="Build Phases">
+          {BUILD_PHASES.map((p) => {
+            const isDone =
+              progress.status === 'completed' ||
+              (progress.status !== 'idle' && progress.stepIndex > p.phase);
+            const isActive = progress.status === 'running' && progress.stepIndex === p.phase;
+            const isFailed =
+              (progress.status === 'failed' || progress.status === 'cancelled') &&
+              progress.stepIndex === p.phase;
+            const stateClass = isDone
+              ? 'done'
+              : isFailed
+                ? 'failed'
+                : isActive
+                  ? 'active'
+                  : '';
+
+            return (
+              <div key={p.phase} className={`phase-card ${stateClass}`}>
+                <span className="phase-badge">
+                  {isDone ? <CheckCircle2 size={13} /> : `P${p.phase}`}
+                </span>
+                <div className="phase-meta">
+                  <span className="phase-name">
+                    Phase {p.phase}: {p.shortTitle}
+                  </span>
+                  <span className="phase-sub">{p.description}</span>
+                </div>
+              </div>
+            );
+          })}
         </div>
 
         <div ref={terminalRef} className="terminal-box" role="log" aria-live="polite">

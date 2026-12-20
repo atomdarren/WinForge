@@ -6,6 +6,7 @@ pub mod presets;
 pub mod scripts;
 pub mod unattend;
 pub mod updates;
+pub mod voice;
 pub mod wim;
 
 use std::fs;
@@ -139,6 +140,11 @@ fn cancel_build(state: State<'_, BuildState>) -> bool {
     true
 }
 
+#[tauri::command]
+async fn synthesize_speech_wav(text: String) -> Result<String, String> {
+    voice::synthesize_speech_wav(text).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -157,6 +163,7 @@ pub fn run() {
             start_build,
             master_iso_only,
             cancel_build,
+            synthesize_speech_wav,
         ])
         .run(tauri::generate_context!())
         .expect("error while running WinForge Tauri application");

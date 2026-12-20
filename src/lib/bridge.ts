@@ -252,6 +252,16 @@ export async function masterIsoOnly(config: ProjectConfig): Promise<string> {
   return invoke<string>('master_iso_only', { config });
 }
 
+export async function synthesizeSpeechWav(text: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<string>('synthesize_speech_wav', { text });
+  } catch {
+    return null;
+  }
+}
+
 export async function cancelNativeBuild(): Promise<boolean> {
   if (isTauriRuntime()) {
     const { invoke } = await import('@tauri-apps/api/core');

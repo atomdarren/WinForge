@@ -91,7 +91,7 @@ async fn run_streaming_cmd(
                                     step_n,
                                     tot_n,
                                     &format!("stage-{}", step_n),
-                                    label,
+                                    &format!("Phase {}/{}: {}", step_n, tot_n, label),
                                     pct,
                                     "running",
                                 );
@@ -220,7 +220,7 @@ pub async fn run_master_iso_only(
 
     let bundle_dir = work_dir.join("bundle");
     export_bundle_to_dir(&cfg, &bundle_dir.to_string_lossy())?;
-    emit_progress(&app, 8, 8, "stage-8", "Mastering bootable ISO from existing workspace", 90, "running");
+    emit_progress(&app, 8, 8, "master-only", "Phase 8/8: Mastering bootable ISO from existing workspace", 90, "running");
     emit_log(
         &app,
         "info",

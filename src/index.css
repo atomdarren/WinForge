@@ -1069,3 +1069,101 @@ tr.selected .radio-dot::after {
   padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
 }
+
+/* 8-Phase Build Pipeline Breakdown */
+.phase-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 1020px) {
+  .phase-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.phase-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  transition: border-color 180ms ease, background 180ms ease;
+}
+
+.phase-card.active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.phase-card.done {
+  border-color: rgba(63, 185, 80, 0.35);
+  background: rgba(63, 185, 80, 0.08);
+}
+
+.phase-card.failed {
+  border-color: rgba(248, 81, 73, 0.45);
+  background: var(--danger-soft);
+}
+
+.phase-badge {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-muted);
+}
+
+.phase-card.active .phase-badge {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.phase-card.done .phase-badge {
+  background: var(--success);
+  border-color: var(--success);
+  color: #0b1117;
+}
+
+.phase-card.failed .phase-badge {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #ffffff;
+}
+
+.phase-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.phase-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.phase-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
