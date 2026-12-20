@@ -606,14 +606,9 @@ export function generateArtifactsLocal(cfg: ProjectConfig): GeneratedArtifacts {
     }
   }
   bLines.push('');
-  bLines.push("Write-Host '==> [8/8] Mastering bootable BIOS + UEFI ISO via oscdimg' -ForegroundColor Cyan");
-  bLines.push("$Etfs = Join-Path $IsoExtract 'boot\\etfsboot.com'");
-  bLines.push(`$Efi  = Join-Path $IsoExtract 'efi\\microsoft\\boot\\${efiBin}'`);
-  bLines.push("if (-not (Test-Path $Efi)) { $Efi = Join-Path $IsoExtract 'efi\\microsoft\\boot\\efisys.bin' }");
-  bLines.push('$OscArgs = "-m -o -u2 -udfver102 -l`"$VolumeLabel`" -bootdata:2#p0,e,b`"$Etfs`"#pEF,e,b`"$Efi`" `"$IsoExtract`" `"$OutputIso`""');
-  bLines.push('$isoProc = Start-Process -FilePath $Oscdimg -ArgumentList $OscArgs -NoNewWindow -Wait -PassThru');
-  bLines.push('if ($isoProc.ExitCode -ne 0) { throw "oscdimg.exe failed with exit code $($isoProc.ExitCode)" }');
-  bLines.push('Write-Host "[WinForge] Custom ISO built successfully: $OutputIso" -ForegroundColor Green');
+  bLines.push("Write-Host '==> [8/8] Mastering bootable BIOS + UEFI ISO' -ForegroundColor Cyan");
+  bLines.push(`# Uses Windows ADK oscdimg.exe if installed, otherwise built-in Windows IMAPI2 (zero ADK needed, EFI: ${efiBin})`);
+  bLines.push("& (Join-Path $ScriptRoot 'master-iso.ps1') -IsoExtract $IsoExtract -OutputIso $OutputIso -VolumeLabel $VolumeLabel");
 
   return {
     autounattendXml,

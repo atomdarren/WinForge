@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   AudioLines,
   Copy,
+  Disc3,
   Download,
   FileCode2,
   FolderOutput,
@@ -20,6 +21,7 @@ import {
   downloadTextFile,
   exportBuildBundle,
   isTauriRuntime,
+  masterIsoOnly,
   pickFileDialog,
   startNativeBuild,
 } from '../lib/bridge';
@@ -252,6 +254,45 @@ export function BuildView({
     }
   };
 
+  const handleMasterIsoOnly = async () => {
+    if (!isTauriRuntime()) {
+      onPushLog(
+        'info',
+        `[Preview] Would master ${config.source.workDir}\\iso -> ${config.output.outputIsoPath} via built-in Windows IMAPI2 (no ADK needed).`
+      );
+      onNotify('Master ISO Only runs natively on Windows to package an existing Work Dir\\iso');
+      return;
+    }
+    setRunning(true);
+    onClearLogs();
+    onSetProgress({
+      stepIndex: 8,
+      totalSteps: 8,
+      stepId: 'stage-8',
+      stepLabel: 'Mastering bootable ISO from existing workspace...',
+      percent: 90,
+      status: 'running',
+    });
+    try {
+      const output = await masterIsoOnly(config);
+      onNotify(`Bootable ISO created: ${output}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onPushLog('error', msg);
+      onSetProgress({
+        stepIndex: 8,
+        totalSteps: 8,
+        stepId: 'error',
+        stepLabel: msg,
+        percent: 90,
+        status: 'failed',
+      });
+      onNotify(`ISO mastering failed: ${msg}`);
+    } finally {
+      setRunning(false);
+    }
+  };
+
   const handleCancel = async () => {
     simAbortRef.current = true;
     await cancelNativeBuild();
@@ -263,11 +304,11 @@ export function BuildView({
         <div>
           <h1>Build Pipeline &amp; Generated Artifacts</h1>
           <p>
-            Execute the native Tauri DISM / oscdimg / wimlib pipeline directly, run a pipeline
-            dry-run check, or export the standalone Windows PowerShell build bundle.
+            Execute the native DISM + built-in Windows IMAPI2 pipeline (zero ADK needed), master an
+            already-built workspace into an ISO in seconds, or export the PowerShell build bundle.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button
             id="btn-export-bundle"
             type="button"
@@ -287,6 +328,18 @@ export function BuildView({
             <Terminal size={14} />
             Dry-Run Pipeline
           </button>
+          {!running && (
+            <button
+              id="btn-master-iso-only"
+              type="button"
+              className="btn"
+              onClick={handleMasterIsoOnly}
+              title={`Package an already-built ${config.source.workDir}\\iso folder straight into ${config.output.outputIsoPath} without re-running DISM`}
+            >
+              <Disc3 size={14} />
+              Master ISO Only
+            </button>
+          )}
           {running ? (
             <button
               id="btn-cancel-build"

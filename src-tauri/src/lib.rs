@@ -115,6 +115,25 @@ async fn start_build(
 }
 
 #[tauri::command]
+async fn master_iso_only(
+    app: AppHandle,
+    state: State<'_, BuildState>,
+    config: ProjectConfig,
+) -> Result<String, String> {
+    if state.is_running.swap(true, Ordering::SeqCst) {
+        return Err("A build is already running.".into());
+    }
+    state.cancel_flag.store(false, Ordering::SeqCst);
+
+    let cancel = Arc::clone(&state.cancel_flag);
+    let running = Arc::clone(&state.is_running);
+
+    let result = builder::run_master_iso_only(app, config, cancel).await;
+    running.store(false, Ordering::SeqCst);
+    result
+}
+
+#[tauri::command]
 fn cancel_build(state: State<'_, BuildState>) -> bool {
     state.cancel_flag.store(true, Ordering::SeqCst);
     true
@@ -136,6 +155,7 @@ pub fn run() {
             save_profile,
             load_profile,
             start_build,
+            master_iso_only,
             cancel_build,
         ])
         .run(tauri::generate_context!())

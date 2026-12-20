@@ -10,7 +10,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
 use crate::models::{BuildLogEvent, BuildProgressEvent, ExportBundleResult, ProjectConfig};
-use crate::scripts::generate_all_artifacts;
+use crate::scripts::{generate_all_artifacts, generate_master_iso_ps1};
 
 fn emit_log(app: &AppHandle, level: &str, message: impl Into<String>) {
     let evt = BuildLogEvent {
@@ -116,7 +116,7 @@ async fn run_streaming_cmd(
                             digits.parse::<f32>().ok()
                         });
                     if let Some(p) = pct_num {
-                        let bucket = (p / 20.0).floor() as i32;
+                        let bucket = (p / 10.0).floor() as i32;
                         if bucket == last_bucket {
                             continue;
                         }
@@ -164,8 +164,8 @@ async fn run_streaming_cmd(
     }
 }
 
-/// Writes the complete generated bundle (`autounattend.xml`, `SetupComplete.cmd`,
-/// `FirstLogon.ps1`, `offline-registry.ps1`, `build-iso.ps1`, and `profile.json`) to a directory.
+/// Writes the complete generated bundle (`autounattend.xml`, `office-config.xml`, `SetupComplete.cmd`,
+/// `FirstLogon.ps1`, `offline-registry.ps1`, `master-iso.ps1`, `build-iso.ps1`, and `profile.json`) to a directory.
 pub fn export_bundle_to_dir(
     cfg: &ProjectConfig,
     target_dir: &str,
@@ -174,6 +174,7 @@ pub fn export_bundle_to_dir(
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create export directory: {}", e))?;
 
     let artifacts = generate_all_artifacts(cfg);
+    let master_iso = generate_master_iso_ps1(cfg);
     let profile_json = serde_json::to_string_pretty(cfg)
         .map_err(|e| format!("Failed to serialize profile JSON: {}", e))?;
 
@@ -183,6 +184,7 @@ pub fn export_bundle_to_dir(
         ("SetupComplete.cmd", artifacts.setup_complete_cmd),
         ("FirstLogon.ps1", artifacts.first_logon_ps1),
         ("offline-registry.ps1", artifacts.offline_registry_ps1),
+        ("master-iso.ps1", master_iso),
         ("build-iso.ps1", artifacts.build_script_ps1),
         ("profile.json", profile_json),
     ];
@@ -198,6 +200,63 @@ pub fn export_bundle_to_dir(
         output_dir: dir.display().to_string(),
         files: written,
     })
+}
+
+/// Masters a bootable `.iso` directly from an already-extracted `<workDir>\iso` directory
+/// without re-running ISO extraction, DISM servicing, or WIM/ESD compression!
+pub async fn run_master_iso_only(
+    app: AppHandle,
+    cfg: ProjectConfig,
+    cancel: Arc<AtomicBool>,
+) -> Result<String, String> {
+    let work_dir = PathBuf::from(&cfg.source.work_dir);
+    let iso_extract = work_dir.join("iso");
+    if !iso_extract.exists() {
+        return Err(format!(
+            "No extracted ISO workspace found at '{}'. Run a full build first.",
+            iso_extract.display()
+        ));
+    }
+
+    let bundle_dir = work_dir.join("bundle");
+    export_bundle_to_dir(&cfg, &bundle_dir.to_string_lossy())?;
+    emit_progress(&app, 8, 8, "stage-8", "Mastering bootable ISO from existing workspace", 90, "running");
+    emit_log(
+        &app,
+        "info",
+        format!("Mastering ISO directly from existing workspace {}", iso_extract.display()),
+    );
+
+    #[cfg(target_os = "windows")]
+    {
+        let script_path = bundle_dir.join("master-iso.ps1");
+        let args = vec![
+            "-NoProfile".into(),
+            "-ExecutionPolicy".into(),
+            "Bypass".into(),
+            "-File".into(),
+            script_path.display().to_string(),
+        ];
+        match run_streaming_cmd(&app, &cancel, "powershell.exe", &args).await {
+            Ok(()) => {
+                emit_progress(&app, 8, 8, "done", "Custom ISO created", 100, "completed");
+                emit_log(&app, "success", format!("ISO ready: {}", cfg.output.output_iso_path));
+                return Ok(cfg.output.output_iso_path);
+            }
+            Err(err) => {
+                let status = if cancel.load(Ordering::Relaxed) { "cancelled" } else { "failed" };
+                emit_log(&app, "error", &err);
+                emit_progress(&app, 8, 8, "error", &err, 90, status);
+                return Err(err);
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = cancel;
+        Err("Master ISO Only is supported on Windows hosts.".into())
+    }
 }
 
 /// Runs the native ISO/WIM build pipeline on the host OS, streaming real-time progress and logs.

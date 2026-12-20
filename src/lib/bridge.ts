@@ -35,7 +35,8 @@ export async function detectEnvironment(): Promise<HostEnvironment> {
     canRunNativeBuild: false,
     tools: [
       { name: 'DISM', available: true, path: 'C:\\Windows\\System32\\dism.exe', version: '10.0.26100.1', requiredOnPlatform: true, notes: 'Built-in Windows Deployment Image Servicing and Management' },
-      { name: 'oscdimg', available: true, path: 'C:\\Program Files (x86)\\Windows Kits\\10\\...\\oscdimg.exe', version: '2.56', requiredOnPlatform: true, notes: 'Windows ADK Deployment Tools ISO mastering utility (UEFI + BIOS)' },
+      { name: 'Windows IMAPI2', available: true, path: 'IMAPI2FS.MsftFileSystemImage', version: 'Built-in', requiredOnPlatform: true, notes: 'Built-in Windows UDF bootable ISO mastering engine (no ADK needed)' },
+      { name: 'oscdimg', available: false, path: null, version: null, requiredOnPlatform: false, notes: 'Optional Windows ADK Deployment Tools ISO utility (auto-used if installed)' },
       { name: 'PowerShell', available: true, path: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', version: '5.1.26100', requiredOnPlatform: true, notes: 'Used for ISO mounting and registry/script automation' },
       { name: 'wimlib-imagex', available: false, path: null, version: null, requiredOnPlatform: false, notes: 'Optional cross-platform WIM/ESD inspection & LZMS compression' },
       { name: 'xorriso', available: false, path: null, version: null, requiredOnPlatform: false, notes: 'Optional cross-platform bootable ISO-9660/UDF builder' },
@@ -244,6 +245,11 @@ export async function loadProfileFile(filePath: string): Promise<ProjectConfig> 
 export async function startNativeBuild(config: ProjectConfig): Promise<string> {
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<string>('start_build', { config });
+}
+
+export async function masterIsoOnly(config: ProjectConfig): Promise<string> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string>('master_iso_only', { config });
 }
 
 export async function cancelNativeBuild(): Promise<boolean> {

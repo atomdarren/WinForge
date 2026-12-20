@@ -334,11 +334,6 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
     } else {
         cfg.output.volume_label.trim()
     };
-    let efi_bin = if cfg.output.no_prompt_boot {
-        "efisys_noprompt.bin"
-    } else {
-        "efisys.bin"
-    };
     let compress_flag = match cfg.source.export_compression.as_str() {
         "none" => "none",
         "fast" => "fast",
@@ -581,38 +576,177 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
 
     lines.push(String::new());
     lines.push(
-        "Write-Host '==> [8/8] Mastering bootable BIOS + UEFI ISO via oscdimg' -ForegroundColor Cyan"
-            .into(),
+        "Write-Host '==> [8/8] Mastering bootable BIOS + UEFI ISO' -ForegroundColor Cyan".into(),
     );
-    lines.push("$Oscdimg = @(".into());
-    lines.push("  'oscdimg.exe',".into());
-    lines.push("  'C:\\Program Files (x86)\\Windows Kits\\10\\Assessment and Deployment Kit\\Deployment Tools\\amd64\\Oscdimg\\oscdimg.exe',".into());
-    lines.push("  'C:\\Program Files (x86)\\Windows Kits\\10\\Assessment and Deployment Kit\\Deployment Tools\\x86\\Oscdimg\\oscdimg.exe',".into());
-    lines.push("  'C:\\Program Files (x86)\\Windows Kits\\10\\Assessment and Deployment Kit\\Deployment Tools\\arm64\\Oscdimg\\oscdimg.exe'".into());
-    lines.push(") | Where-Object { (Test-Path $_) -or (Get-Command $_ -ErrorAction SilentlyContinue) } | Select-Object -First 1".into());
-    lines.push(
-        "if (-not $Oscdimg) { throw 'oscdimg.exe not found. Install Windows ADK Deployment Tools.' }"
-            .into(),
-    );
-    lines.push("$Etfs = Join-Path $IsoExtract 'boot\\etfsboot.com'".into());
-    lines.push(format!(
-        "$Efi  = Join-Path $IsoExtract 'efi\\microsoft\\boot\\{}'",
-        efi_bin
-    ));
-    lines.push(
-        "if (-not (Test-Path $Efi)) { $Efi = Join-Path $IsoExtract 'efi\\microsoft\\boot\\efisys.bin' }"
-            .into(),
-    );
-    lines.push("$OscArgs = \"-m -o -u2 -udfver102 -l`\"$VolumeLabel`\" -bootdata:2#p0,e,b`\"$Etfs`\"#pEF,e,b`\"$Efi`\" `\"$IsoExtract`\" `\"$OutputIso`\"\"".into());
-    lines.push("$isoProc = Start-Process -FilePath $Oscdimg -ArgumentList $OscArgs -NoNewWindow -Wait -PassThru".into());
-    lines.push("if ($isoProc.ExitCode -ne 0) { throw \"oscdimg.exe failed with exit code $($isoProc.ExitCode)\" }".into());
-    lines.push(String::new());
-    lines.push(
-        "Write-Host \"[WinForge] Custom ISO built successfully: $OutputIso\" -ForegroundColor Green"
-            .into(),
-    );
+    lines.push("& (Join-Path $ScriptRoot 'master-iso.ps1') -IsoExtract $IsoExtract -OutputIso $OutputIso -VolumeLabel $VolumeLabel".into());
 
     lines.join("\n")
+}
+
+/// Generates a standalone `master-iso.ps1` script that masters a bootable UDF ISO from an
+/// extracted Windows ISO directory using Windows ADK `oscdimg.exe` if present, OR automatically
+/// falling back to Windows' built-in `IMAPI2FS.MsftFileSystemImage` COM engine (zero ADK needed!).
+pub fn generate_master_iso_ps1(cfg: &ProjectConfig) -> String {
+    let work_dir = if cfg.source.work_dir.trim().is_empty() {
+        r"C:\WinForgeWork"
+    } else {
+        cfg.source.work_dir.trim()
+    };
+    let out_iso = if cfg.output.output_iso_path.trim().is_empty() {
+        r"C:\WinForgeOutput\WinForge_Custom.iso"
+    } else {
+        cfg.output.output_iso_path.trim()
+    };
+    let vol_label = if cfg.output.volume_label.trim().is_empty() {
+        "WINFORGE"
+    } else {
+        cfg.output.volume_label.trim()
+    };
+    let efi_bin = if cfg.output.no_prompt_boot {
+        "efisys_noprompt.bin"
+    } else {
+        "efisys.bin"
+    };
+    let boot_mode = cfg.output.boot_mode.as_str();
+
+    format!(
+        r##"param(
+  [string]$IsoExtract  = '{work}\iso',
+  [string]$OutputIso   = '{out}',
+  [string]$VolumeLabel = '{label}'
+)
+$ErrorActionPreference = 'Stop'
+if (-not (Test-Path $IsoExtract)) {{
+  throw "Extracted ISO directory not found: $IsoExtract"
+}}
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputIso) | Out-Null
+
+$Etfs = Join-Path $IsoExtract 'boot\etfsboot.com'
+$Efi  = Join-Path $IsoExtract 'efi\microsoft\boot\{efi_bin}'
+if (-not (Test-Path $Efi)) {{ $Efi = Join-Path $IsoExtract 'efi\microsoft\boot\efisys.bin' }}
+$BootMode = '{boot_mode}'
+
+$Oscdimg = @(
+  'oscdimg.exe',
+  'C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\amd64\Oscdimg\oscdimg.exe',
+  'C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\x86\Oscdimg\oscdimg.exe',
+  'C:\Program Files (x86)\Windows Kits\10\Assessment and Deployment Kit\Deployment Tools\arm64\Oscdimg\oscdimg.exe'
+) | Where-Object {{ (Test-Path $_) -or (Get-Command $_ -ErrorAction SilentlyContinue) }} | Select-Object -First 1
+
+if ($Oscdimg) {{
+  Write-Host "[WinForge] Mastering ISO with Windows ADK oscdimg.exe ($BootMode)..." -ForegroundColor Cyan
+  if ($BootMode -eq 'uefi') {{
+    $OscArgs = "-m -o -u2 -udfver102 -l`"$VolumeLabel`" -bootdata:1#pEF,e,b`"$Efi`" `"$IsoExtract`" `"$OutputIso`""
+  }} elseif ($BootMode -eq 'bios') {{
+    $OscArgs = "-m -o -u2 -udfver102 -l`"$VolumeLabel`" -bootdata:1#p0,e,b`"$Etfs`" `"$IsoExtract`" `"$OutputIso`""
+  }} else {{
+    $OscArgs = "-m -o -u2 -udfver102 -l`"$VolumeLabel`" -bootdata:2#p0,e,b`"$Etfs`"#pEF,e,b`"$Efi`" `"$IsoExtract`" `"$OutputIso`""
+  }}
+  $isoProc = Start-Process -FilePath $Oscdimg -ArgumentList $OscArgs -NoNewWindow -Wait -PassThru
+  if ($isoProc.ExitCode -ne 0) {{ throw "oscdimg.exe failed with exit code $($isoProc.ExitCode)" }}
+}} else {{
+  Write-Host "[WinForge] oscdimg.exe not installed - mastering bootable UDF ISO with built-in Windows IMAPI2 ($BootMode)..." -ForegroundColor Cyan
+  $CsCode = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+
+public class WinForgeIsoWriter {{
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+    internal static extern int SHCreateStreamOnFileEx(
+        string pszFile, uint grfMode, uint dwAttributes, bool fCreate, IStream pstmTemplate, out IStream ppstm);
+
+    public static void WriteIso(string isoPath, object sourceStreamObj, int blockSize, int totalBlocks) {{
+        IStream source = (IStream)sourceStreamObj;
+        IStream dest = null;
+        int hr = SHCreateStreamOnFileEx(isoPath, 0x1001, 0x80, true, null, out dest);
+        if (hr != 0 || dest == null) {{
+            throw new COMException("Failed creating output ISO stream", hr);
+        }}
+        try {{
+            long totalBytes = (long)totalBlocks * (long)blockSize;
+            long remaining = totalBytes;
+            long written = 0;
+            long chunk = 4L * 1024L * 1024L;
+            int lastPct = -1;
+            while (remaining > 0) {{
+                long toCopy = remaining > chunk ? chunk : remaining;
+                source.CopyTo(dest, toCopy, IntPtr.Zero, IntPtr.Zero);
+                remaining -= toCopy;
+                written += toCopy;
+                if (totalBytes > 0) {{
+                    int pct = (int)((written * 100L) / totalBytes);
+                    int bucket = (pct / 10) * 10;
+                    if (bucket > lastPct && bucket > 0) {{
+                        lastPct = bucket;
+                        Console.WriteLine("[WinForge] Writing ISO: " + bucket + "%");
+                    }}
+                }}
+            }}
+            dest.Commit(0);
+        }} finally {{
+            if (dest != null) Marshal.ReleaseComObject(dest);
+            if (source != null) Marshal.ReleaseComObject(source);
+        }}
+    }}
+}}
+'@
+  if (-not ('WinForgeIsoWriter' -as [type])) {{
+    Add-Type -TypeDefinition $CsCode
+  }}
+
+  $bootList = @()
+  if (($BootMode -eq 'dual' -or $BootMode -eq 'bios') -and (Test-Path $Etfs)) {{
+    $biosStream = New-Object -ComObject ADODB.Stream
+    $biosStream.Type = 1
+    $biosStream.Open()
+    $biosStream.LoadFromFile($Etfs)
+    $biosOpt = New-Object -ComObject IMAPI2FS.BootOptions
+    $biosOpt.AssignBootImage($biosStream.psobject.BaseObject)
+    $biosOpt.PlatformId = 0
+    $biosOpt.Emulation = 0
+    $biosOpt.Manufacturer = 'Microsoft'
+    $bootList += $biosOpt.psobject.BaseObject
+  }}
+  if (($BootMode -eq 'dual' -or $BootMode -eq 'uefi') -and (Test-Path $Efi)) {{
+    $efiStream = New-Object -ComObject ADODB.Stream
+    $efiStream.Type = 1
+    $efiStream.Open()
+    $efiStream.LoadFromFile($Efi)
+    $efiOpt = New-Object -ComObject IMAPI2FS.BootOptions
+    $efiOpt.AssignBootImage($efiStream.psobject.BaseObject)
+    $efiOpt.PlatformId = 0xEF
+    $efiOpt.Emulation = 0
+    $efiOpt.Manufacturer = 'Microsoft'
+    $bootList += $efiOpt.psobject.BaseObject
+  }}
+
+  $SafeLabel = if ($VolumeLabel.Length -gt 32) {{ $VolumeLabel.Substring(0, 32) }} else {{ $VolumeLabel }}
+  $fsi = New-Object -ComObject IMAPI2FS.MsftFileSystemImage
+  $fsi.FileSystemsToCreate = 4
+  $fsi.UDFRevision = 0x102
+  $fsi.FreeMediaBlocks = 0
+  $fsi.VolumeName = $SafeLabel
+  if ($bootList.Count -gt 0) {{
+    $fsi.BootImageOptionsArray = $bootList
+  }}
+  Write-Host "[WinForge] Indexing extracted ISO tree..."
+  $fsi.Root.AddTree($IsoExtract, $false)
+  if (Test-Path $OutputIso) {{ Remove-Item -Force $OutputIso }}
+  Write-Host "[WinForge] Writing bootable ISO to $OutputIso..."
+  $result = $fsi.CreateResultImage()
+  [WinForgeIsoWriter]::WriteIso($OutputIso, $result.ImageStream.psobject.BaseObject, $result.BlockSize, $result.TotalBlocks)
+  [GC]::Collect()
+}}
+
+Write-Host "[WinForge] Custom ISO built successfully: $OutputIso" -ForegroundColor Green
+"##,
+        work = ps_escape(work_dir),
+        out = ps_escape(out_iso),
+        label = ps_escape(vol_label),
+        efi_bin = efi_bin,
+        boot_mode = boot_mode,
+    )
 }
 
 pub fn generate_all_artifacts(cfg: &ProjectConfig) -> GeneratedArtifacts {
@@ -638,11 +772,14 @@ mod tests {
         cfg.office.licensing_mode = "multi_shared".into();
         cfg.office.install_mode = "offline_iso".into();
         let bundle = generate_all_artifacts(&cfg);
+        let master = generate_master_iso_ps1(&cfg);
         assert!(bundle.autounattend_xml.contains("<unattend"));
         assert!(bundle.office_config_xml.contains(r#"SharedComputerLicensing" Value="1""#));
         assert!(bundle.setup_complete_cmd.contains("office-config.xml"));
         assert!(bundle.build_script_ps1.contains("setup.exe /download"));
         assert!(bundle.offline_registry_ps1.contains("HKLM\\WIM_SOFTWARE"));
-        assert!(bundle.build_script_ps1.contains("oscdimg.exe"));
+        assert!(bundle.build_script_ps1.contains("master-iso.ps1"));
+        assert!(master.contains("IMAPI2FS.MsftFileSystemImage"));
+        assert!(master.contains("oscdimg.exe"));
     }
 }

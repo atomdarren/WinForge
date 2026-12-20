@@ -102,8 +102,16 @@ pub fn detect_host_environment() -> HostEnvironment {
             available: oscdimg_path.is_some(),
             version: None,
             path: oscdimg_path.as_ref().map(|p| p.display().to_string()),
+            required_on_platform: false,
+            notes: "Optional Windows ADK ISO tool (WinForge falls back to built-in Windows IMAPI2 automatically)".into(),
+        },
+        ToolStatus {
+            name: "Windows IMAPI2".into(),
+            available: is_windows,
+            version: if is_windows { Some("Built-in".into()) } else { None },
+            path: if is_windows { Some("IMAPI2FS.MsftFileSystemImage".into()) } else { None },
             required_on_platform: is_windows,
-            notes: "Windows ADK Deployment Tools ISO mastering utility (UEFI + BIOS)".into(),
+            notes: "Built-in Windows dual-boot BIOS + UEFI UDF ISO writer (zero ADK required)".into(),
         },
         ToolStatus {
             name: "wimlib-imagex".into(),
@@ -148,7 +156,7 @@ pub fn detect_host_environment() -> HostEnvironment {
     ];
 
     let can_run_native_build = if is_windows {
-        dism_path.is_some() && (oscdimg_path.is_some() || xorriso_path.is_some())
+        dism_path.is_some()
     } else {
         wimlib_path.is_some() && xorriso_path.is_some() && sevenzip_path.is_some()
     };
