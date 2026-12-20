@@ -115,6 +115,7 @@ export interface SlipstreamConfig {
   updatePackages: string[];
   customApps: CustomAppEntry[];
   wingetPackages: string[];
+  bundleWingetOffline: boolean;
   customSetupComplete: string;
   customFirstLogon: string;
 }

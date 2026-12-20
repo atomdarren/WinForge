@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::models::{GeneratedArtifacts, ProjectConfig};
-use crate::office::generate_office_config_xml;
+use crate::office::generate_office_config_xml_for_lang;
 use crate::presets::tweak_registry_ops;
 use crate::unattend::generate_autounattend_xml;
 
@@ -46,7 +46,7 @@ pub fn generate_setup_complete_cmd(cfg: &ProjectConfig) -> String {
 
     if cfg.office.enabled && cfg.office.install_mode == "offline_iso" {
         lines.push(format!(
-            "rem Install Microsoft 365 Apps offline ({}, licensing: {})",
+            "rem Install Microsoft 365 Apps 100%% OFFLINE from ISO payload ({}, licensing: {})",
             cfg.office.product_id, cfg.office.licensing_mode
         ));
         lines.push(
@@ -56,10 +56,18 @@ pub fn generate_setup_complete_cmd(cfg: &ProjectConfig) -> String {
             "  echo [WinForge] Installing Microsoft 365 offline via ODT >> \"%SystemRoot%\\Panther\\WinForge.log\""
                 .into(),
         );
-        lines.push(
-            "  \"%SystemRoot%\\Setup\\Office\\setup.exe\" /configure \"%SystemRoot%\\Setup\\Office\\office-config.xml\""
-                .into(),
-        );
+        lines.push("  pushd \"%SystemRoot%\\Setup\\Office\"".into());
+        lines.push("  setup.exe /configure office-config.xml".into());
+        lines.push("  popd".into());
+        lines.push(")".into());
+        lines.push(String::new());
+    }
+
+    if cfg.slipstream.bundle_winget_offline && !cfg.slipstream.winget_packages.is_empty() {
+        lines.push("rem Install offline pre-downloaded Winget applications silently".into());
+        lines.push("if exist \"%SystemRoot%\\Setup\\Scripts\\install-offline-apps.ps1\" (".into());
+        lines.push("  echo [WinForge] Installing offline bundled applications >> \"%SystemRoot%\\Panther\\WinForge.log\"".into());
+        lines.push("  powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%SystemRoot%\\Setup\\Scripts\\install-offline-apps.ps1\"".into());
         lines.push(")".into());
         lines.push(String::new());
     }
@@ -163,11 +171,13 @@ pub fn generate_first_logon_ps1(cfg: &ProjectConfig) -> String {
         lines.push("  $OdtWork = Join-Path $env:TEMP 'WinForgeODT'".into());
         lines.push("  New-Item -ItemType Directory -Force -Path $OdtWork | Out-Null".into());
         lines.push("  try {".into());
-        lines.push("    $page = Invoke-WebRequest -UseBasicParsing -Uri 'https://www.microsoft.com/en-us/download/details.aspx?id=49117'".into());
-        lines.push("    $odtUrl = ([regex]::Match($page.Content, 'https://download\\.microsoft\\.com/download/[^\"''\\s]+officedeploymenttool[^\"''\\s]+\\.exe')).Value".into());
-        lines.push("    if ($odtUrl) {".into());
-        lines.push("      $odtInstaller = Join-Path $OdtWork 'odt.exe'".into());
-        lines.push("      Invoke-WebRequest -UseBasicParsing -Uri $odtUrl -OutFile $odtInstaller".into());
+        lines.push("    $odtInstaller = Join-Path $OdtWork 'odt.exe'".into());
+        lines.push("    try { Invoke-WebRequest -UseBasicParsing -Uri 'https://go.microsoft.com/fwlink/?LinkID=829801' -OutFile $odtInstaller } catch {".into());
+        lines.push("      $page = Invoke-WebRequest -UseBasicParsing -Uri 'https://www.microsoft.com/en-us/download/details.aspx?id=49117'".into());
+        lines.push("      $odtUrl = ([regex]::Match($page.Content, 'https://download\\.microsoft\\.com/download/[^\"''\\s]+officedeploymenttool[^\"''\\s]+\\.exe')).Value".into());
+        lines.push("      if ($odtUrl) { Invoke-WebRequest -UseBasicParsing -Uri $odtUrl -OutFile $odtInstaller }".into());
+        lines.push("    }".into());
+        lines.push("    if (Test-Path $odtInstaller) {".into());
         lines.push("      Start-Process -FilePath $odtInstaller -ArgumentList \"/extract:`\"$OdtWork`\" /quiet\" -Wait".into());
         lines.push("      $setupExe = Join-Path $OdtWork 'setup.exe'".into());
         lines.push("      if (Test-Path $setupExe) {".into());
@@ -175,7 +185,7 @@ pub fn generate_first_logon_ps1(cfg: &ProjectConfig) -> String {
         lines.push("        Start-Process -FilePath $setupExe -ArgumentList \"/configure `\"$OfficeXml`\"\" -Wait".into());
         lines.push("      }".into());
         lines.push("    } else {".into());
-        lines.push("      Write-Warning '[WinForge] Could not resolve ODT URL; ensure internet access is active.'".into());
+        lines.push("      Write-Warning '[WinForge] Could not download ODT; ensure internet access is active.'".into());
         lines.push("    }".into());
         lines.push("  } catch {".into());
         lines.push("    Write-Warning \"[WinForge] Microsoft 365 online install failed: $_\"".into());
@@ -215,7 +225,7 @@ pub fn generate_first_logon_ps1(cfg: &ProjectConfig) -> String {
     }
 
     if !cfg.slipstream.winget_packages.is_empty() {
-        lines.push("# Install Winget applications when online".into());
+        lines.push("# Install remaining Winget applications (skips apps already installed offline during SetupComplete)".into());
         let quoted: Vec<String> = cfg
             .slipstream
             .winget_packages
@@ -223,16 +233,23 @@ pub fn generate_first_logon_ps1(cfg: &ProjectConfig) -> String {
             .map(|id| format!("'{}'", ps_escape(id)))
             .collect();
         lines.push(format!("$WingetIds = @({})", quoted.join(", ")));
-        lines.push("if (Get-Command winget -ErrorAction SilentlyContinue) {".into());
-        lines.push("  foreach ($id in $WingetIds) {".into());
-        lines.push("    Write-Host \"[WinForge] winget install $id\"".into());
-        lines.push("    winget install --id $id -e --silent --accept-package-agreements --accept-source-agreements".into());
+        lines.push("$OfflineRoot = Join-Path $env:SystemRoot 'Setup\\WingetApps'".into());
+        lines.push("$Remaining = @()".into());
+        lines.push("foreach ($id in $WingetIds) {".into());
+        lines.push("  $safe = ($id -replace '[^A-Za-z0-9._-]', '_')".into());
+        lines.push("  if (Test-Path (Join-Path (Join-Path $OfflineRoot $safe) '.installed')) {".into());
+        lines.push("    Write-Host \"[WinForge] Already installed offline from ISO: $id\"".into());
+        lines.push("  } else { $Remaining += $id }".into());
+        lines.push("}".into());
+        lines.push("if ($Remaining.Count -gt 0) {".into());
+        lines.push("  if (Get-Command winget -ErrorAction SilentlyContinue) {".into());
+        lines.push("    foreach ($id in $Remaining) {".into());
+        lines.push("      Write-Host \"[WinForge] winget install $id\"".into());
+        lines.push("      winget install --id $id -e --silent --accept-package-agreements --accept-source-agreements".into());
+        lines.push("    }".into());
+        lines.push("  } else {".into());
+        lines.push("    Write-Warning '[WinForge] winget not available yet; skipping remaining online winget installs.'".into());
         lines.push("  }".into());
-        lines.push("} else {".into());
-        lines.push(
-            "  Write-Warning '[WinForge] winget not available yet; skipping winget installs.'"
-                .into(),
-        );
         lines.push("}".into());
         lines.push(String::new());
     }
@@ -532,47 +549,8 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
     lines.push("if ($LASTEXITCODE -ne 0) { throw \"Final WIM/ESD export failed with exit code $LASTEXITCODE\" }".into());
     lines.push(String::new());
 
-    lines.push("# Copy autounattend.xml and $OEM$ post-install scripts into ISO tree".into());
-    if cfg.unattend.enabled {
-        lines.push("Copy-Item (Join-Path $ScriptRoot 'autounattend.xml') (Join-Path $IsoExtract 'autounattend.xml') -Force".into());
-    }
-    lines.push("$OemScripts = Join-Path $IsoExtract 'sources\\$OEM$\\$$\\Setup\\Scripts'".into());
-    lines.push("$OemApps    = Join-Path $IsoExtract 'sources\\$OEM$\\$$\\Setup\\Apps'".into());
-    lines.push("New-Item -ItemType Directory -Force -Path $OemScripts, $OemApps | Out-Null".into());
-    lines.push("Copy-Item (Join-Path $ScriptRoot 'SetupComplete.cmd') $OemScripts -Force".into());
-    lines.push("Copy-Item (Join-Path $ScriptRoot 'FirstLogon.ps1') $OemScripts -Force".into());
-
-    if cfg.office.enabled {
-        lines.push(String::new());
-        lines.push(format!(
-            "# Stage Microsoft 365 Apps ODT configuration ({}, mode: {})",
-            cfg.office.product_id, cfg.office.licensing_mode
-        ));
-        lines.push("$OemOffice = Join-Path $IsoExtract 'sources\\$OEM$\\$$\\Setup\\Office'".into());
-        lines.push("New-Item -ItemType Directory -Force -Path $OemOffice | Out-Null".into());
-        lines.push("Copy-Item (Join-Path $ScriptRoot 'office-config.xml') (Join-Path $OemOffice 'office-config.xml') -Force".into());
-        if cfg.office.install_mode == "offline_iso" {
-            lines.push("Write-Host '  Pre-downloading Microsoft 365 offline payload into ISO via ODT...' -ForegroundColor Yellow".into());
-            lines.push("$page = Invoke-WebRequest -UseBasicParsing -Uri 'https://www.microsoft.com/en-us/download/details.aspx?id=49117'".into());
-            lines.push("$odtUrl = ([regex]::Match($page.Content, 'https://download\\.microsoft\\.com/download/[^\"''\\s]+officedeploymenttool[^\"''\\s]+\\.exe')).Value".into());
-            lines.push("if (-not $odtUrl) { throw 'Could not resolve Office Deployment Tool download link from Microsoft.' }".into());
-            lines.push("$odtExe = Join-Path $WorkDir 'odt.exe'".into());
-            lines.push("Invoke-WebRequest -UseBasicParsing -Uri $odtUrl -OutFile $odtExe".into());
-            lines.push("Start-Process -FilePath $odtExe -ArgumentList \"/extract:`\"$OemOffice`\" /quiet\" -Wait".into());
-            lines.push("Push-Location $OemOffice".into());
-            lines.push("& .\\setup.exe /download .\\office-config.xml".into());
-            lines.push("Pop-Location".into());
-        }
-    }
-
-    for app in &cfg.slipstream.custom_apps {
-        if !app.installer_path.trim().is_empty() {
-            lines.push(format!(
-                "Copy-Item '{}' $OemApps -Force",
-                ps_escape(app.installer_path.trim())
-            ));
-        }
-    }
+    lines.push("# Stage autounattend.xml, $OEM$ scripts, offline Microsoft 365, and bundled Winget apps into ISO tree".into());
+    lines.push("& (Join-Path $ScriptRoot 'stage-offline-payloads.ps1') -IsoExtract $IsoExtract -WorkDir $WorkDir".into());
 
     lines.push(String::new());
     lines.push(
@@ -580,6 +558,226 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
     );
     lines.push("& (Join-Path $ScriptRoot 'master-iso.ps1') -IsoExtract $IsoExtract -OutputIso $OutputIso -VolumeLabel $VolumeLabel".into());
 
+    lines.join("\n")
+}
+
+/// Generates `install-offline-apps.ps1` (embedded inside `sources\$OEM$\$$\Setup\Scripts\`)
+/// which installs every pre-downloaded Winget installer in `%SystemRoot%\Setup\WingetApps\`
+/// silently and 100% OFFLINE during `SetupComplete.cmd` (before first desktop login).
+pub fn generate_install_offline_apps_ps1() -> String {
+    r##"# Generated by Atom IT WinForge — Offline Bundled App Installer (runs in SetupComplete as SYSTEM)
+$ErrorActionPreference = 'Continue'
+$LogFile = Join-Path $env:SystemRoot 'Panther\WinForge-OfflineApps.log'
+Start-Transcript -Path $LogFile -Append | Out-Null
+
+$Root = Join-Path $env:SystemRoot 'Setup\WingetApps'
+if (-not (Test-Path $Root)) {
+  Write-Host '[WinForge] No offline WingetApps directory found.'
+  Stop-Transcript | Out-Null
+  exit 0
+}
+
+foreach ($dir in Get-ChildItem -Path $Root -Directory | Sort-Object Name) {
+  $marker = Join-Path $dir.FullName '.installed'
+  if (Test-Path $marker) { continue }
+
+  $installer = Get-ChildItem -Path $dir.FullName -File |
+    Where-Object { $_.Extension -match '^\.(msi|exe|msix|appx|msixbundle|appxbundle)$' } |
+    Sort-Object Length -Descending |
+    Select-Object -First 1
+
+  if (-not $installer) {
+    Write-Warning "[WinForge] No installer binary found in $($dir.Name); skipping."
+    continue
+  }
+
+  $yaml = Get-ChildItem -Path $dir.FullName -Filter '*.yaml' -File | Select-Object -First 1
+  $silentArgs = ''
+  $instType = ''
+  if ($yaml) {
+    $yamlText = Get-Content -Path $yaml.FullName -Raw -ErrorAction SilentlyContinue
+    if ($yamlText -match '(?m)^\s*Silent:\s*([^\r\n]+)') {
+      $silentArgs = $Matches[1].Trim().Trim('"').Trim("'")
+    } elseif ($yamlText -match '(?m)^\s*SilentWithProgress:\s*([^\r\n]+)') {
+      $silentArgs = $Matches[1].Trim().Trim('"').Trim("'")
+    }
+    if ($yamlText -match '(?m)^\s*InstallerType:\s*([^\r\n]+)') {
+      $instType = $Matches[1].Trim().ToLowerInvariant()
+    }
+  }
+
+  $ext = $installer.Extension.ToLowerInvariant()
+  Write-Host "[WinForge] Installing offline app $($dir.Name) ($($installer.Name))..."
+  $exitCode = 0
+
+  try {
+    if ($ext -eq '.msi') {
+      $args = if ($silentArgs) { "/i `"$($installer.FullName)`" $silentArgs /norestart" } else { "/i `"$($installer.FullName)`" /qn /norestart ALLUSERS=1" }
+      $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList $args -NoNewWindow -Wait -PassThru
+      $exitCode = $p.ExitCode
+    } elseif ($ext -match '^\.(msix|appx|msixbundle|appxbundle)$') {
+      Add-AppxProvisionedPackage -Online -PackagePath $installer.FullName -SkipLicense -ErrorAction Stop | Out-Null
+      $exitCode = 0
+    } else {
+      if (-not $silentArgs) {
+        if ($instType -eq 'inno') { $silentArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-' }
+        elseif ($instType -eq 'burn' -or $instType -eq 'wix') { $silentArgs = '/quiet /norestart' }
+        else { $silentArgs = '/S' }
+      }
+      $p = Start-Process -FilePath $installer.FullName -ArgumentList $silentArgs -NoNewWindow -Wait -PassThru
+      $exitCode = $p.ExitCode
+    }
+
+    if ($exitCode -eq 0 -or $exitCode -eq 3010) {
+      Set-Content -Path $marker -Value "OK (exit $exitCode)" -Encoding UTF8
+      Write-Host "[WinForge] Installed $($dir.Name) successfully (exit $exitCode)."
+    } else {
+      Write-Warning "[WinForge] $($dir.Name) returned exit code $exitCode."
+    }
+  } catch {
+    Write-Warning "[WinForge] Failed installing $($dir.Name): $_"
+  }
+}
+
+Write-Host '[WinForge] Offline bundled app installation pass complete.'
+Stop-Transcript | Out-Null
+exit 0
+"##
+    .to_string()
+}
+
+/// Generates `stage-offline-payloads.ps1` (runs on the host PC during both Full Build and Master ISO Only)
+/// to copy `autounattend.xml` / `$OEM$` scripts and download Microsoft 365 + selected Winget installers
+/// offline directly into `<workDir>\iso\sources\$OEM$\$$\Setup\`.
+pub fn generate_stage_offline_payloads_ps1(cfg: &ProjectConfig) -> String {
+    let work_dir = if cfg.source.work_dir.trim().is_empty() {
+        r"C:\WinForgeWork"
+    } else {
+        cfg.source.work_dir.trim()
+    };
+
+    let mut lines = vec![
+        "param(".to_string(),
+        format!("  [string]$IsoExtract = '{}\\iso',", ps_escape(work_dir)),
+        format!("  [string]$WorkDir    = '{}'", ps_escape(work_dir)),
+        ")".to_string(),
+        "$ErrorActionPreference = 'Stop'".to_string(),
+        "$ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path".to_string(),
+        "if (-not (Test-Path $IsoExtract)) { throw \"Extracted ISO directory not found: $IsoExtract\" }".to_string(),
+        String::new(),
+    ];
+
+    if cfg.unattend.enabled {
+        lines.push("Copy-Item (Join-Path $ScriptRoot 'autounattend.xml') (Join-Path $IsoExtract 'autounattend.xml') -Force".into());
+    } else {
+        lines.push("Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $IsoExtract 'autounattend.xml')".into());
+    }
+
+    lines.push("$OemScripts = Join-Path $IsoExtract 'sources\\$OEM$\\$$\\Setup\\Scripts'".into());
+    lines.push("$OemApps    = Join-Path $IsoExtract 'sources\\$OEM$\\$$\\Setup\\Apps'".into());
+    lines.push("New-Item -ItemType Directory -Force -Path $OemScripts, $OemApps | Out-Null".into());
+    lines.push("Copy-Item (Join-Path $ScriptRoot 'SetupComplete.cmd') $OemScripts -Force".into());
+    lines.push("Copy-Item (Join-Path $ScriptRoot 'FirstLogon.ps1') $OemScripts -Force".into());
+    lines.push("Copy-Item (Join-Path $ScriptRoot 'install-offline-apps.ps1') $OemScripts -Force".into());
+
+    for app in &cfg.slipstream.custom_apps {
+        if !app.installer_path.trim().is_empty() {
+            lines.push(format!(
+                "if (Test-Path '{}') {{ Copy-Item '{}' $OemApps -Force }}",
+                ps_escape(app.installer_path.trim()),
+                ps_escape(app.installer_path.trim())
+            ));
+        }
+    }
+
+    if cfg.office.enabled {
+        lines.push(String::new());
+        lines.push(format!(
+            "# Stage Microsoft 365 Apps ODT configuration ({}, mode: {}, delivery: {})",
+            cfg.office.product_id, cfg.office.licensing_mode, cfg.office.install_mode
+        ));
+        lines.push("$OemOffice = Join-Path $IsoExtract 'sources\\$OEM$\\$$\\Setup\\Office'".into());
+        lines.push("New-Item -ItemType Directory -Force -Path $OemOffice | Out-Null".into());
+        lines.push("Copy-Item (Join-Path $ScriptRoot 'office-config.xml') (Join-Path $OemOffice 'office-config.xml') -Force".into());
+
+        if cfg.office.install_mode == "offline_iso" {
+            lines.push("$OfficeDataDir = Join-Path $OemOffice 'Office\\Data'".into());
+            lines.push("$ExistingMb = 0".into());
+            lines.push("if (Test-Path $OfficeDataDir) { $ExistingMb = [math]::Round(((Get-ChildItem -Path $OfficeDataDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum / 1MB), 1) }".into());
+            lines.push("if ((Test-Path (Join-Path $OemOffice 'setup.exe')) -and ($ExistingMb -gt 100)) {".into());
+            lines.push("  Write-Host \"[WinForge] Reusing cached Microsoft 365 offline payload ($ExistingMb MB) already inside ISO\" -ForegroundColor Green".into());
+            lines.push("} else {".into());
+            lines.push("  Write-Host '[WinForge] Downloading Microsoft Office Deployment Tool (ODT)...' -ForegroundColor Cyan".into());
+            lines.push("  $odtExe = Join-Path $WorkDir 'odt.exe'".into());
+            lines.push("  try { Invoke-WebRequest -UseBasicParsing -Uri 'https://go.microsoft.com/fwlink/?LinkID=829801' -OutFile $odtExe } catch {".into());
+            lines.push("    $page = Invoke-WebRequest -UseBasicParsing -Uri 'https://www.microsoft.com/en-us/download/details.aspx?id=49117'".into());
+            lines.push("    $odtUrl = ([regex]::Match($page.Content, 'https://download\\.microsoft\\.com/download/[^\"''\\s]+officedeploymenttool[^\"''\\s]+\\.exe')).Value".into());
+            lines.push("    if (-not $odtUrl) { throw 'Could not resolve Office Deployment Tool download link from Microsoft.' }".into());
+            lines.push("    Invoke-WebRequest -UseBasicParsing -Uri $odtUrl -OutFile $odtExe".into());
+            lines.push("  }".into());
+            lines.push("  Start-Process -FilePath $odtExe -ArgumentList \"/extract:`\"$OemOffice`\" /quiet\" -Wait".into());
+            lines.push("  $SetupExe = Join-Path $OemOffice 'setup.exe'".into());
+            lines.push("  if (-not (Test-Path $SetupExe)) { throw 'ODT extraction did not produce setup.exe' }".into());
+            lines.push("  Write-Host '[WinForge] Pre-downloading full Microsoft 365 offline payload (~2.5 GB) into ISO — please wait...' -ForegroundColor Cyan".into());
+            lines.push("  $dlProc = Start-Process -FilePath $SetupExe -ArgumentList '/download office-config.xml' -WorkingDirectory $OemOffice -NoNewWindow -PassThru".into());
+            lines.push("  $lastMb = -1".into());
+            lines.push("  while (-not $dlProc.HasExited) {".into());
+            lines.push("    Start-Sleep -Seconds 5".into());
+            lines.push("    if (Test-Path $OfficeDataDir) {".into());
+            lines.push("      $mb = [math]::Floor(((Get-ChildItem -Path $OfficeDataDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum / 1MB))".into());
+            lines.push("      if ($mb -gt $lastMb + 40) { $lastMb = $mb; Write-Host \"  Microsoft 365 offline payload: $mb MB downloaded...\" }".into());
+            lines.push("    }".into());
+            lines.push("  }".into());
+            lines.push("  if ($dlProc.ExitCode -ne 0) { throw \"ODT setup.exe /download failed with exit code $($dlProc.ExitCode)\" }".into());
+            lines.push("  $FinalMb = if (Test-Path $OfficeDataDir) { [math]::Round(((Get-ChildItem -Path $OfficeDataDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum / 1MB), 1) } else { 0 }".into());
+            lines.push("  if ($FinalMb -lt 50) { throw \"Microsoft 365 offline download appears incomplete ($FinalMb MB). Check internet connection and office-config.xml.\" }".into());
+            lines.push("  Write-Host \"[WinForge] Microsoft 365 offline payload embedded in ISO ($FinalMb MB)!\" -ForegroundColor Green".into());
+            lines.push("}".into());
+        }
+    }
+
+    if cfg.slipstream.bundle_winget_offline && !cfg.slipstream.winget_packages.is_empty() {
+        lines.push(String::new());
+        lines.push("# Download selected Winget apps offline directly into ISO ($OEM$)".into());
+        lines.push("$OemWinget = Join-Path $IsoExtract 'sources\\$OEM$\\$$\\Setup\\WingetApps'".into());
+        lines.push("New-Item -ItemType Directory -Force -Path $OemWinget | Out-Null".into());
+        let quoted: Vec<String> = cfg
+            .slipstream
+            .winget_packages
+            .iter()
+            .map(|id| format!("'{}'", ps_escape(id)))
+            .collect();
+        lines.push(format!("$WingetIds = @({})", quoted.join(", ")));
+        lines.push("if (Get-Command winget -ErrorAction SilentlyContinue) {".into());
+        lines.push("  foreach ($id in $WingetIds) {".into());
+        lines.push("    $safe = ($id -replace '[^A-Za-z0-9._-]', '_')".into());
+        lines.push("    $pkgDir = Join-Path $OemWinget $safe".into());
+        lines.push("    New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null".into());
+        lines.push("    $cached = Get-ChildItem -Path $pkgDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\\.(msi|exe|msix|appx|msixbundle|appxbundle)$' } | Select-Object -First 1".into());
+        lines.push("    if ($cached) {".into());
+        lines.push("      Write-Host \"[WinForge] Reusing cached offline app: $id ($($cached.Name))\"".into());
+        lines.push("      continue".into());
+        lines.push("    }".into());
+        lines.push("    Write-Host \"[WinForge] Downloading offline installer via winget: $id...\" -ForegroundColor Cyan".into());
+        lines.push("    & winget download --id $id -e --architecture x64 --accept-package-agreements --accept-source-agreements --skip-license --disable-interactivity -d $pkgDir | Out-Null".into());
+        lines.push("    $got = Get-ChildItem -Path $pkgDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\\.(msi|exe|msix|appx|msixbundle|appxbundle)$' } | Select-Object -First 1".into());
+        lines.push("    if (-not $got) {".into());
+        lines.push("      & winget download --id $id -e --accept-package-agreements --accept-source-agreements --skip-license --disable-interactivity -d $pkgDir | Out-Null".into());
+        lines.push("      $got = Get-ChildItem -Path $pkgDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\\.(msi|exe|msix|appx|msixbundle|appxbundle)$' } | Select-Object -First 1".into());
+        lines.push("    }".into());
+        lines.push("    if ($got) {".into());
+        lines.push("      $szMb = [math]::Round($got.Length / 1MB, 1)".into());
+        lines.push("      Write-Host \"[WinForge] Bundled offline app into ISO: $id -> $($got.Name) ($szMb MB)\" -ForegroundColor Green".into());
+        lines.push("    } else {".into());
+        lines.push("      Write-Warning \"[WinForge] Could not download offline installer for $id (will fall back to online FirstLogon install).\"".into());
+        lines.push("    }".into());
+        lines.push("  }".into());
+        lines.push("} else {".into());
+        lines.push("  Write-Warning '[WinForge] winget CLI not found on build host; selected Winget apps will install online at first boot.'".into());
+        lines.push("}".into());
+    }
+
+    lines.push("Write-Host '[WinForge] Offline ISO payloads staged cleanly.' -ForegroundColor Green".into());
     lines.join("\n")
 }
 
@@ -752,7 +950,7 @@ Write-Host "[WinForge] Custom ISO built successfully: $OutputIso" -ForegroundCol
 pub fn generate_all_artifacts(cfg: &ProjectConfig) -> GeneratedArtifacts {
     GeneratedArtifacts {
         autounattend_xml: generate_autounattend_xml(cfg),
-        office_config_xml: generate_office_config_xml(&cfg.office),
+        office_config_xml: generate_office_config_xml_for_lang(&cfg.office, &cfg.unattend.language),
         setup_complete_cmd: generate_setup_complete_cmd(cfg),
         first_logon_ps1: generate_first_logon_ps1(cfg),
         offline_registry_ps1: generate_offline_registry_ps1(cfg),
@@ -768,15 +966,24 @@ mod tests {
     #[test]
     fn generates_complete_artifact_bundle_with_office() {
         let mut cfg = default_project_config();
+        cfg.unattend.language = "en-GB".into();
         cfg.office.enabled = true;
         cfg.office.licensing_mode = "multi_shared".into();
         cfg.office.install_mode = "offline_iso".into();
+        cfg.slipstream.bundle_winget_offline = true;
         let bundle = generate_all_artifacts(&cfg);
+        let stage = generate_stage_offline_payloads_ps1(&cfg);
         let master = generate_master_iso_ps1(&cfg);
+        let offline_apps = generate_install_offline_apps_ps1();
         assert!(bundle.autounattend_xml.contains("<unattend"));
         assert!(bundle.office_config_xml.contains(r#"SharedComputerLicensing" Value="1""#));
+        assert!(bundle.office_config_xml.contains(r#"<Language ID="en-gb" />"#));
         assert!(bundle.setup_complete_cmd.contains("office-config.xml"));
-        assert!(bundle.build_script_ps1.contains("setup.exe /download"));
+        assert!(bundle.setup_complete_cmd.contains("install-offline-apps.ps1"));
+        assert!(bundle.build_script_ps1.contains("stage-offline-payloads.ps1"));
+        assert!(stage.contains("/download office-config.xml"));
+        assert!(stage.contains("winget download"));
+        assert!(offline_apps.contains("WingetApps"));
         assert!(bundle.offline_registry_ps1.contains("HKLM\\WIM_SOFTWARE"));
         assert!(bundle.build_script_ps1.contains("master-iso.ps1"));
         assert!(master.contains("IMAPI2FS.MsftFileSystemImage"));

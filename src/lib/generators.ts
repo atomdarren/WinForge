@@ -18,11 +18,17 @@ function basename(path: string): string {
   return parts[parts.length - 1] || 'installer.exe';
 }
 
-export function generateOfficeConfigXmlLocal(cfg: OfficeConfig): string {
+export function generateOfficeConfigXmlLocal(cfg: OfficeConfig, osLang = 'en-us'): string {
   const arch = cfg.architecture === '32' ? '32' : '64';
   const channel = cfg.channel.trim() || 'Current';
   const product = cfg.productId.trim() || 'O365ProPlusRetail';
-  const lang = cfg.language.trim() || 'MatchOS';
+  const rawLang = cfg.language.trim() || 'MatchOS';
+  const langTag =
+    rawLang.toLowerCase() === 'matchos'
+      ? cfg.installMode === 'offline_iso'
+        ? `<Language ID="${xmlEscape((osLang.trim() || 'en-us').toLowerCase())}" />`
+        : '<Language ID="MatchOS" Fallback="en-us" />'
+      : `<Language ID="${xmlEscape(rawLang.toLowerCase())}" />`;
   const sharedLicensing = cfg.licensingMode === 'multi_shared' ? '1' : '0';
   const deviceLicensing = cfg.licensingMode === 'device' ? '1' : '0';
 
@@ -46,7 +52,7 @@ export function generateOfficeConfigXmlLocal(cfg: OfficeConfig): string {
 <Configuration>
   <Add OfficeClientEdition="${arch}" Channel="${xmlEscape(channel)}">
     <Product ID="${xmlEscape(product)}">
-      <Language ID="${xmlEscape(lang)}" />${excludeBlock}
+      ${langTag}${excludeBlock}
     </Product>
   </Add>
   <Property Name="SharedComputerLicensing" Value="${sharedLicensing}" />
@@ -306,7 +312,7 @@ ${userAccounts}${autoLogon}      <FirstLogonCommands>
 
 export function generateArtifactsLocal(cfg: ProjectConfig): GeneratedArtifacts {
   const autounattendXml = generateAutounattendXmlLocal(cfg);
-  const officeConfigXml = generateOfficeConfigXmlLocal(cfg.office);
+  const officeConfigXml = generateOfficeConfigXmlLocal(cfg.office, cfg.unattend.language);
 
   // SetupComplete.cmd
   const scLines: string[] = [

@@ -13,6 +13,13 @@ fn xml_escape(input: &str) -> String {
 /// Supports Single-User (`SharedComputerLicensing="0"`), Multi-User Shared Computer Activation
 /// (`SharedComputerLicensing="1"`), and Device-Based Licensing (`DeviceBasedLicensing="1"`).
 pub fn generate_office_config_xml(cfg: &OfficeConfig) -> String {
+    generate_office_config_xml_for_lang(cfg, "en-us")
+}
+
+/// Same as `generate_office_config_xml`, but resolves `MatchOS` to a concrete ODT language ID
+/// (e.g. `en-gb` / `en-us`) when `install_mode == "offline_iso"`, because ODT `/download`
+/// requires a concrete language pack code for offline pre-staging.
+pub fn generate_office_config_xml_for_lang(cfg: &OfficeConfig, fallback_os_lang: &str) -> String {
     let arch = if cfg.architecture == "32" { "32" } else { "64" };
     let channel = if cfg.channel.trim().is_empty() {
         "Current"
@@ -24,10 +31,25 @@ pub fn generate_office_config_xml(cfg: &OfficeConfig) -> String {
     } else {
         cfg.product_id.trim()
     };
-    let lang = if cfg.language.trim().is_empty() {
+    let raw_lang = if cfg.language.trim().is_empty() {
         "MatchOS"
     } else {
         cfg.language.trim()
+    };
+
+    let lang_tag = if raw_lang.eq_ignore_ascii_case("MatchOS") {
+        if cfg.install_mode == "offline_iso" {
+            let resolved = if fallback_os_lang.trim().is_empty() {
+                "en-us".to_string()
+            } else {
+                fallback_os_lang.trim().to_ascii_lowercase()
+            };
+            format!(r#"<Language ID="{}" />"#, xml_escape(&resolved))
+        } else {
+            r#"<Language ID="MatchOS" Fallback="en-us" />"#.to_string()
+        }
+    } else {
+        format!(r#"<Language ID="{}" />"#, xml_escape(&raw_lang.to_ascii_lowercase()))
     };
 
     let shared_licensing = if cfg.licensing_mode == "multi_shared" {
@@ -73,7 +95,7 @@ pub fn generate_office_config_xml(cfg: &OfficeConfig) -> String {
 <Configuration>
   <Add OfficeClientEdition="{arch}" Channel="{channel}">
     <Product ID="{product}">
-      <Language ID="{lang}" />{exclude_block}
+      {lang_tag}{exclude_block}
     </Product>
   </Add>
   <Property Name="SharedComputerLicensing" Value="{shared_licensing}" />
@@ -91,7 +113,7 @@ pub fn generate_office_config_xml(cfg: &OfficeConfig) -> String {
         arch = arch,
         channel = xml_escape(channel),
         product = xml_escape(product),
-        lang = xml_escape(lang),
+        lang_tag = lang_tag,
         exclude_block = exclude_block,
         shared_licensing = shared_licensing,
         device_licensing = device_licensing,

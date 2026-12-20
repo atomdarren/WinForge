@@ -90,6 +90,7 @@ pub fn default_project_config() -> ProjectConfig {
             update_packages: vec![],
             custom_apps: vec![],
             winget_packages: vec!["7zip.7zip".into(), "Notepad++.Notepad++".into()],
+            bundle_winget_offline: true,
             custom_setup_complete: String::new(),
             custom_first_logon: String::new(),
         },

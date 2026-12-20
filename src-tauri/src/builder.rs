@@ -10,7 +10,10 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
 use crate::models::{BuildLogEvent, BuildProgressEvent, ExportBundleResult, ProjectConfig};
-use crate::scripts::{generate_all_artifacts, generate_master_iso_ps1};
+use crate::scripts::{
+    generate_all_artifacts, generate_install_offline_apps_ps1, generate_master_iso_ps1,
+    generate_stage_offline_payloads_ps1,
+};
 
 fn emit_log(app: &AppHandle, level: &str, message: impl Into<String>) {
     let evt = BuildLogEvent {
@@ -165,7 +168,8 @@ async fn run_streaming_cmd(
 }
 
 /// Writes the complete generated bundle (`autounattend.xml`, `office-config.xml`, `SetupComplete.cmd`,
-/// `FirstLogon.ps1`, `offline-registry.ps1`, `master-iso.ps1`, `build-iso.ps1`, and `profile.json`) to a directory.
+/// `FirstLogon.ps1`, `install-offline-apps.ps1`, `stage-offline-payloads.ps1`, `offline-registry.ps1`,
+/// `master-iso.ps1`, `build-iso.ps1`, and `profile.json`) to a directory.
 pub fn export_bundle_to_dir(
     cfg: &ProjectConfig,
     target_dir: &str,
@@ -174,6 +178,8 @@ pub fn export_bundle_to_dir(
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create export directory: {}", e))?;
 
     let artifacts = generate_all_artifacts(cfg);
+    let install_offline_apps = generate_install_offline_apps_ps1();
+    let stage_offline = generate_stage_offline_payloads_ps1(cfg);
     let master_iso = generate_master_iso_ps1(cfg);
     let profile_json = serde_json::to_string_pretty(cfg)
         .map_err(|e| format!("Failed to serialize profile JSON: {}", e))?;
@@ -183,6 +189,8 @@ pub fn export_bundle_to_dir(
         ("office-config.xml", artifacts.office_config_xml),
         ("SetupComplete.cmd", artifacts.setup_complete_cmd),
         ("FirstLogon.ps1", artifacts.first_logon_ps1),
+        ("install-offline-apps.ps1", install_offline_apps),
+        ("stage-offline-payloads.ps1", stage_offline),
         ("offline-registry.ps1", artifacts.offline_registry_ps1),
         ("master-iso.ps1", master_iso),
         ("build-iso.ps1", artifacts.build_script_ps1),
@@ -202,7 +210,8 @@ pub fn export_bundle_to_dir(
     })
 }
 
-/// Masters a bootable `.iso` directly from an already-extracted `<workDir>\iso` directory
+/// Stages offline payloads (autounattend.xml, Office 365 offline payload, bundled Winget apps)
+/// and masters a bootable `.iso` directly from an already-extracted `<workDir>\iso` directory
 /// without re-running ISO extraction, DISM servicing, or WIM/ESD compression!
 pub async fn run_master_iso_only(
     app: AppHandle,
@@ -221,60 +230,50 @@ pub async fn run_master_iso_only(
     let bundle_dir = work_dir.join("bundle");
     export_bundle_to_dir(&cfg, &bundle_dir.to_string_lossy())?;
 
-    // Refresh autounattend.xml & $OEM$ deployment scripts in <workDir>\iso so fixes apply immediately
-    let iso_unattend = iso_extract.join("autounattend.xml");
-    if cfg.unattend.enabled {
-        fs::copy(bundle_dir.join("autounattend.xml"), &iso_unattend)
-            .map_err(|e| format!("Failed updating autounattend.xml in ISO workspace: {}", e))?;
-        emit_log(&app, "info", "Refreshed autounattend.xml in extracted ISO workspace");
-    } else if iso_unattend.exists() {
-        let _ = fs::remove_file(&iso_unattend);
-        emit_log(&app, "info", "Removed autounattend.xml from ISO workspace (unattend disabled)");
-    }
-
-    let oem_scripts = iso_extract
-        .join("sources")
-        .join("$OEM$")
-        .join("$$")
-        .join("Setup")
-        .join("Scripts");
-    fs::create_dir_all(&oem_scripts)
-        .map_err(|e| format!("Failed creating $OEM$ Scripts dir: {}", e))?;
-    let _ = fs::copy(bundle_dir.join("SetupComplete.cmd"), oem_scripts.join("SetupComplete.cmd"));
-    let _ = fs::copy(bundle_dir.join("FirstLogon.ps1"), oem_scripts.join("FirstLogon.ps1"));
-
-    if cfg.office.enabled {
-        let oem_office = iso_extract
-            .join("sources")
-            .join("$OEM$")
-            .join("$$")
-            .join("Setup")
-            .join("Office");
-        let _ = fs::create_dir_all(&oem_office);
-        let _ = fs::copy(
-            bundle_dir.join("office-config.xml"),
-            oem_office.join("office-config.xml"),
-        );
-    }
-
-    emit_progress(&app, 8, 8, "master-only", "Phase 8/8: Mastering bootable ISO from existing workspace", 90, "running");
+    emit_progress(
+        &app,
+        8,
+        8,
+        "master-only",
+        "Phase 8/8: Staging offline Office 365 / apps & mastering bootable ISO",
+        88,
+        "running",
+    );
     emit_log(
         &app,
         "info",
-        format!("Mastering ISO directly from existing workspace {}", iso_extract.display()),
+        format!(
+            "Staging offline payloads & mastering ISO directly from {}",
+            iso_extract.display()
+        ),
     );
 
     #[cfg(target_os = "windows")]
     {
-        let script_path = bundle_dir.join("master-iso.ps1");
-        let args = vec![
+        let stage_script = bundle_dir.join("stage-offline-payloads.ps1");
+        let stage_args = vec![
             "-NoProfile".into(),
             "-ExecutionPolicy".into(),
             "Bypass".into(),
             "-File".into(),
-            script_path.display().to_string(),
+            stage_script.display().to_string(),
         ];
-        match run_streaming_cmd(&app, &cancel, "powershell.exe", &args).await {
+        if let Err(err) = run_streaming_cmd(&app, &cancel, "powershell.exe", &stage_args).await {
+            let status = if cancel.load(Ordering::Relaxed) { "cancelled" } else { "failed" };
+            emit_log(&app, "error", &err);
+            emit_progress(&app, 8, 8, "error", &err, 88, status);
+            return Err(err);
+        }
+
+        let master_script = bundle_dir.join("master-iso.ps1");
+        let master_args = vec![
+            "-NoProfile".into(),
+            "-ExecutionPolicy".into(),
+            "Bypass".into(),
+            "-File".into(),
+            master_script.display().to_string(),
+        ];
+        match run_streaming_cmd(&app, &cancel, "powershell.exe", &master_args).await {
             Ok(()) => {
                 emit_progress(&app, 8, 8, "done", "Custom ISO created", 100, "completed");
                 emit_log(&app, "success", format!("ISO ready: {}", cfg.output.output_iso_path));
@@ -283,7 +282,7 @@ pub async fn run_master_iso_only(
             Err(err) => {
                 let status = if cancel.load(Ordering::Relaxed) { "cancelled" } else { "failed" };
                 emit_log(&app, "error", &err);
-                emit_progress(&app, 8, 8, "error", &err, 90, status);
+                emit_progress(&app, 8, 8, "error", &err, 94, status);
                 return Err(err);
             }
         }

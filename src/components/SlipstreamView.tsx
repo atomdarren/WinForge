@@ -973,15 +973,39 @@ export function SlipstreamView({
         </div>
       </section>
 
-      {/* 5. Winget First-Boot Catalog */}
+      {/* 5. Winget Applications — Offline ISO Bundled or Online First-Boot */}
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">Winget First-Boot Applications ({s.wingetPackages.length} selected)</h2>
+            <h2 className="panel-title">
+              Winget Applications ({s.wingetPackages.length} selected)
+            </h2>
             <p className="panel-subtitle">
-              Silently installed via winget install --silent on first desktop logon when online
+              {s.bundleWingetOffline
+                ? 'Pre-downloaded via winget download directly into the ISO ($OEM$) and installed silently offline before first desktop login'
+                : 'Silently installed via winget install --silent on first desktop logon when online'}
             </p>
           </div>
+          <span className={`tag ${s.bundleWingetOffline ? 'ok' : 'accent'}`}>
+            {s.bundleWingetOffline ? 'Offline ISO Bundling ON' : 'Online First-Boot'}
+          </span>
+        </div>
+
+        <div
+          id="toggle-winget-offline"
+          className={`toggle-row ${s.bundleWingetOffline ? 'checked' : ''}`}
+          style={{ marginBottom: 14 }}
+          onClick={() => setS({ bundleWingetOffline: !s.bundleWingetOffline })}
+        >
+          <div className="toggle-copy">
+            <span className="toggle-title">
+              Download &amp; embed selected apps offline inside the ISO (Recommended)
+            </span>
+            <span className="toggle-desc">
+              Downloads real vendor .exe / .msi installers via winget into sources\$OEM$\$$\Setup\WingetApps so apps install silently during SetupComplete with zero internet required on the target PC
+            </span>
+          </div>
+          <span className="switch" />
         </div>
 
         <div className="grid-3" style={{ marginBottom: 14 }}>

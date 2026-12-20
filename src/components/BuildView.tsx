@@ -357,10 +357,10 @@ export function BuildView({
               type="button"
               className="btn"
               onClick={handleMasterIsoOnly}
-              title={`Package an already-built ${config.source.workDir}\\iso folder straight into ${config.output.outputIsoPath} without re-running DISM`}
+              title={`Download & embed offline Office 365 + Winget apps into ${config.source.workDir}\\iso and master ${config.output.outputIsoPath} without re-running DISM`}
             >
               <Disc3 size={14} />
-              Master ISO Only
+              Stage Apps &amp; Master ISO
             </button>
           )}
           {running ? (

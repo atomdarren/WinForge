@@ -137,6 +137,10 @@ pub struct OfficeConfig {
     pub auto_updates: bool,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 impl Default for OfficeConfig {
     fn default() -> Self {
         Self {
@@ -146,7 +150,7 @@ impl Default for OfficeConfig {
             channel: "Current".into(),
             architecture: "64".into(),
             language: "MatchOS".into(),
-            install_mode: "online_firstboot".into(),
+            install_mode: "offline_iso".into(),
             exclude_apps: vec![
                 "Groove".into(),
                 "Lync".into(),
@@ -168,6 +172,8 @@ pub struct SlipstreamConfig {
     pub update_packages: Vec<String>,
     pub custom_apps: Vec<CustomAppEntry>,
     pub winget_packages: Vec<String>,
+    #[serde(default = "default_true")]
+    pub bundle_winget_offline: bool,
     pub custom_setup_complete: String,
     pub custom_first_logon: String,
 }
