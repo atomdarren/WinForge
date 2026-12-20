@@ -34,6 +34,9 @@ export interface SourceInspection {
   hasEfiBoot: boolean;
   hasBiosBoot: boolean;
   totalSizeBytes: number;
+  detectedOsLabel: string;
+  detectedVersion: string;
+  detectedArch: string;
   indexes: WimIndexInfo[];
 }
 
@@ -84,6 +87,20 @@ export interface TweaksConfig {
   enabledTweaks: string[];
 }
 
+export interface OfficeConfig {
+  enabled: boolean;
+  licensingMode: 'single' | 'multi_shared' | 'device';
+  productId: 'O365ProPlusRetail' | 'O365BusinessRetail' | 'ProPlus2024Volume';
+  channel: 'Current' | 'MonthlyEnterprise' | 'SemiAnnual' | 'PerpetualVL2024';
+  architecture: '64' | '32';
+  language: string;
+  installMode: 'online_firstboot' | 'offline_iso';
+  excludeApps: string[];
+  removeMsi: boolean;
+  acceptEula: boolean;
+  autoUpdates: boolean;
+}
+
 export interface CustomAppEntry {
   id: string;
   name: string;
@@ -118,16 +135,55 @@ export interface ProjectConfig {
   unattend: UnattendConfig;
   debloat: DebloatConfig;
   tweaks: TweaksConfig;
+  office: OfficeConfig;
   slipstream: SlipstreamConfig;
   output: IsoOutputConfig;
 }
 
 export interface GeneratedArtifacts {
   autounattendXml: string;
+  officeConfigXml: string;
   setupCompleteCmd: string;
   firstLogonPs1: string;
   offlineRegistryPs1: string;
   buildScriptPs1: string;
+}
+
+export interface CatalogUpdate {
+  updateId: string;
+  kbNumber: string;
+  title: string;
+  products: string;
+  classification: string;
+  lastUpdated: string;
+  sizeDisplay: string;
+  isCumulativeOs: boolean;
+  isPreview: boolean;
+  catalogUrl: string;
+}
+
+export interface UpdateScanResult {
+  detectedOsLabel: string;
+  detectedVersion: string;
+  detectedArch: string;
+  searchQuery: string;
+  updates: CatalogUpdate[];
+}
+
+export interface UpdateDownloadProgress {
+  updateId: string;
+  fileName: string;
+  fileIndex: number;
+  totalFiles: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  status: 'idle' | 'resolving' | 'downloading' | 'completed' | 'failed';
+}
+
+export interface UpdateDownloadResult {
+  updateId: string;
+  downloadedFiles: string[];
 }
 
 export interface BuildProgressEvent {

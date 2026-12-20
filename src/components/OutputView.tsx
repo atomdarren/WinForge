@@ -197,6 +197,20 @@ export function OutputView({ config, onChange, onBack, onNext }: OutputViewProps
             </span>
           </div>
           <div className="item-row">
+            <span>Microsoft 365 Apps (Office 365)</span>
+            <span className={`tag ${config.office.enabled ? 'ok' : ''}`}>
+              {config.office.enabled
+                ? `${config.office.productId} · ${
+                    config.office.licensingMode === 'multi_shared'
+                      ? 'Multi-User (SCA)'
+                      : config.office.licensingMode === 'device'
+                        ? 'Device-Based'
+                        : 'Single-User'
+                  } · ${config.office.installMode === 'offline_iso' ? 'Offline ISO' : 'Online First-Boot'}`
+                : 'Not included'}
+            </span>
+          </div>
+          <div className="item-row">
             <span>WIM / ESD Export Format</span>
             <span className="tag mono">
               {config.source.exportCompression === 'recovery'

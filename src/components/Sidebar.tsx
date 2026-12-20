@@ -29,7 +29,8 @@ export function Sidebar({
     config.slipstream.driverFolders.length +
     config.slipstream.updatePackages.length +
     config.slipstream.customApps.length +
-    config.slipstream.wingetPackages.length;
+    config.slipstream.wingetPackages.length +
+    (config.office.enabled ? 1 : 0);
 
   const navItems: Array<{
     id: WorkflowTab;
@@ -69,9 +70,9 @@ export function Sidebar({
     {
       id: 'slipstream',
       step: 5,
-      label: 'Drivers & Apps',
+      label: 'Updates, Office & Apps',
       icon: Layers,
-      badge: `${slipstreamCount}`,
+      badge: config.office.enabled ? `O365+${slipstreamCount - 1}` : `${slipstreamCount}`,
     },
     {
       id: 'output',

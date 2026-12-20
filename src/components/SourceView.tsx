@@ -114,8 +114,10 @@ export function SourceView({
             </p>
           </div>
           {inspection && (
-            <div style={{ display: 'flex', gap: 6 }}>
-              <span className="tag accent mono">{inspection.imageFileInside}</span>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <span className="tag accent mono">{inspection.detectedOsLabel}</span>
+              <span className="tag mono">Build {inspection.detectedVersion}</span>
+              <span className="tag mono">{inspection.imageFileInside}</span>
               {inspection.hasEfiBoot && <span className="tag ok">UEFI</span>}
               {inspection.hasBiosBoot && <span className="tag ok">BIOS</span>}
             </div>

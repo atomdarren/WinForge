@@ -44,6 +44,9 @@ pub struct SourceInspection {
     pub has_efi_boot: bool,
     pub has_bios_boot: bool,
     pub total_size_bytes: u64,
+    pub detected_os_label: String,
+    pub detected_version: String,
+    pub detected_arch: String,
     pub indexes: Vec<WimIndexInfo>,
 }
 
@@ -114,6 +117,51 @@ pub struct CustomAppEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct OfficeConfig {
+    pub enabled: bool,
+    /// "single" | "multi_shared" | "device"
+    pub licensing_mode: String,
+    /// "O365ProPlusRetail" | "O365BusinessRetail" | "ProPlus2024Volume"
+    pub product_id: String,
+    /// "Current" | "MonthlyEnterprise" | "SemiAnnual" | "PerpetualVL2024"
+    pub channel: String,
+    /// "64" | "32"
+    pub architecture: String,
+    /// "MatchOS" | "en-US" | "en-GB" | ...
+    pub language: String,
+    /// "online_firstboot" | "offline_iso"
+    pub install_mode: String,
+    pub exclude_apps: Vec<String>,
+    pub remove_msi: bool,
+    pub accept_eula: bool,
+    pub auto_updates: bool,
+}
+
+impl Default for OfficeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            licensing_mode: "single".into(),
+            product_id: "O365ProPlusRetail".into(),
+            channel: "Current".into(),
+            architecture: "64".into(),
+            language: "MatchOS".into(),
+            install_mode: "online_firstboot".into(),
+            exclude_apps: vec![
+                "Groove".into(),
+                "Lync".into(),
+                "Bing".into(),
+                "Publisher".into(),
+            ],
+            remove_msi: true,
+            accept_eula: true,
+            auto_updates: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SlipstreamConfig {
     pub driver_folders: Vec<String>,
     pub force_unsigned_drivers: bool,
@@ -144,6 +192,8 @@ pub struct ProjectConfig {
     pub unattend: UnattendConfig,
     pub debloat: DebloatConfig,
     pub tweaks: TweaksConfig,
+    #[serde(default)]
+    pub office: OfficeConfig,
     pub slipstream: SlipstreamConfig,
     pub output: IsoOutputConfig,
 }
@@ -152,10 +202,56 @@ pub struct ProjectConfig {
 #[serde(rename_all = "camelCase")]
 pub struct GeneratedArtifacts {
     pub autounattend_xml: String,
+    pub office_config_xml: String,
     pub setup_complete_cmd: String,
     pub first_logon_ps1: String,
     pub offline_registry_ps1: String,
     pub build_script_ps1: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogUpdate {
+    pub update_id: String,
+    pub kb_number: String,
+    pub title: String,
+    pub products: String,
+    pub classification: String,
+    pub last_updated: String,
+    pub size_display: String,
+    pub is_cumulative_os: bool,
+    pub is_preview: bool,
+    pub catalog_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateScanResult {
+    pub detected_os_label: String,
+    pub detected_version: String,
+    pub detected_arch: String,
+    pub search_query: String,
+    pub updates: Vec<CatalogUpdate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateDownloadProgress {
+    pub update_id: String,
+    pub file_name: String,
+    pub file_index: usize,
+    pub total_files: usize,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: u8,
+    pub status: String, // "resolving" | "downloading" | "completed" | "failed"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateDownloadResult {
+    pub update_id: String,
+    pub downloaded_files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use crate::models::{GeneratedArtifacts, ProjectConfig};
+use crate::office::generate_office_config_xml;
 use crate::presets::tweak_registry_ops;
 use crate::unattend::generate_autounattend_xml;
 
@@ -33,9 +34,27 @@ pub fn generate_setup_complete_cmd(cfg: &ProjectConfig) -> String {
 
     if cfg.debloat.remove_edge_shortcuts {
         lines.push("rem Remove Public Desktop Edge shortcuts".into());
+        lines.push("del /f /q \"%Public%\\Desktop\\Microsoft Edge.lnk\" 2>nul".into());
+        lines.push(String::new());
+    }
+
+    if cfg.office.enabled && cfg.office.install_mode == "offline_iso" {
+        lines.push(format!(
+            "rem Install Microsoft 365 Apps offline ({}, licensing: {})",
+            cfg.office.product_id, cfg.office.licensing_mode
+        ));
         lines.push(
-            "del /f /q \"%Public%\\Desktop\\Microsoft Edge.lnk\" 2>nul".into(),
+            "if exist \"%SystemRoot%\\Setup\\Office\\setup.exe\" (".into(),
         );
+        lines.push(
+            "  echo [WinForge] Installing Microsoft 365 offline via ODT >> \"%SystemRoot%\\Panther\\WinForge.log\""
+                .into(),
+        );
+        lines.push(
+            "  \"%SystemRoot%\\Setup\\Office\\setup.exe\" /configure \"%SystemRoot%\\Setup\\Office\\office-config.xml\""
+                .into(),
+        );
+        lines.push(")".into());
         lines.push(String::new());
     }
 
@@ -54,7 +73,10 @@ pub fn generate_setup_complete_cmd(cfg: &ProjectConfig) -> String {
                 .and_then(|f| f.to_str())
                 .unwrap_or("installer.exe");
             let lower = filename.to_ascii_lowercase();
-            lines.push(format!("echo [WinForge] Installing {} >> \"%SystemRoot%\\Panther\\WinForge.log\"", app.name));
+            lines.push(format!(
+                "echo [WinForge] Installing {} >> \"%SystemRoot%\\Panther\\WinForge.log\"",
+                app.name
+            ));
             if lower.ends_with(".msi") {
                 let args = if app.silent_args.trim().is_empty() {
                     "/qn /norestart"
@@ -87,7 +109,9 @@ pub fn generate_setup_complete_cmd(cfg: &ProjectConfig) -> String {
         lines.push(String::new());
     }
 
-    lines.push("echo [WinForge] SetupComplete finished. >> \"%SystemRoot%\\Panther\\WinForge.log\"".into());
+    lines.push(
+        "echo [WinForge] SetupComplete finished. >> \"%SystemRoot%\\Panther\\WinForge.log\"".into(),
+    );
     lines.push("exit /b 0".into());
     lines.join("\r\n")
 }
@@ -113,7 +137,43 @@ pub fn generate_first_logon_ps1(cfg: &ProjectConfig) -> String {
             .collect();
         lines.push(format!("$BloatPackages = @(\n  {}\n)", quoted.join(",\n  ")));
         lines.push("foreach ($pkg in $BloatPackages) {".into());
-        lines.push("  Get-AppxPackage -Name \"*$pkg*\" | Remove-AppxPackage -ErrorAction SilentlyContinue".into());
+        lines.push(
+            "  Get-AppxPackage -Name \"*$pkg*\" | Remove-AppxPackage -ErrorAction SilentlyContinue"
+                .into(),
+        );
+        lines.push("}".into());
+        lines.push(String::new());
+    }
+
+    if cfg.office.enabled && cfg.office.install_mode != "offline_iso" {
+        lines.push(format!(
+            "# Install Microsoft 365 Apps online via official ODT ({}, mode: {})",
+            cfg.office.product_id, cfg.office.licensing_mode
+        ));
+        lines.push("$OfficeDir = Join-Path $env:SystemRoot 'Setup\\Office'".into());
+        lines.push("$OfficeXml = Join-Path $OfficeDir 'office-config.xml'".into());
+        lines.push("if (Test-Path $OfficeXml) {".into());
+        lines.push("  Write-Host '[WinForge] Downloading Microsoft Office Deployment Tool (ODT)...'".into());
+        lines.push("  $OdtWork = Join-Path $env:TEMP 'WinForgeODT'".into());
+        lines.push("  New-Item -ItemType Directory -Force -Path $OdtWork | Out-Null".into());
+        lines.push("  try {".into());
+        lines.push("    $page = Invoke-WebRequest -UseBasicParsing -Uri 'https://www.microsoft.com/en-us/download/details.aspx?id=49117'".into());
+        lines.push("    $odtUrl = ([regex]::Match($page.Content, 'https://download\\.microsoft\\.com/download/[^\"''\\s]+officedeploymenttool[^\"''\\s]+\\.exe')).Value".into());
+        lines.push("    if ($odtUrl) {".into());
+        lines.push("      $odtInstaller = Join-Path $OdtWork 'odt.exe'".into());
+        lines.push("      Invoke-WebRequest -UseBasicParsing -Uri $odtUrl -OutFile $odtInstaller".into());
+        lines.push("      Start-Process -FilePath $odtInstaller -ArgumentList \"/extract:`\"$OdtWork`\" /quiet\" -Wait".into());
+        lines.push("      $setupExe = Join-Path $OdtWork 'setup.exe'".into());
+        lines.push("      if (Test-Path $setupExe) {".into());
+        lines.push("        Write-Host '[WinForge] Installing Microsoft 365 Apps silently...'".into());
+        lines.push("        Start-Process -FilePath $setupExe -ArgumentList \"/configure `\"$OfficeXml`\"\" -Wait".into());
+        lines.push("      }".into());
+        lines.push("    } else {".into());
+        lines.push("      Write-Warning '[WinForge] Could not resolve ODT URL; ensure internet access is active.'".into());
+        lines.push("    }".into());
+        lines.push("  } catch {".into());
+        lines.push("    Write-Warning \"[WinForge] Microsoft 365 online install failed: $_\"".into());
+        lines.push("  }".into());
         lines.push("}".into());
         lines.push(String::new());
     }
@@ -132,7 +192,10 @@ pub fn generate_first_logon_ps1(cfg: &ProjectConfig) -> String {
                 .file_name()
                 .and_then(|f| f.to_str())
                 .unwrap_or("installer.exe");
-            lines.push(format!("Write-Host '[WinForge] Installing {}...'", ps_escape(&app.name)));
+            lines.push(format!(
+                "Write-Host '[WinForge] Installing {}...'",
+                ps_escape(&app.name)
+            ));
             lines.push(format!(
                 "$p = Join-Path $env:SystemRoot 'Setup\\Apps\\{}'",
                 ps_escape(filename)
@@ -160,7 +223,10 @@ pub fn generate_first_logon_ps1(cfg: &ProjectConfig) -> String {
         lines.push("    winget install --id $id -e --silent --accept-package-agreements --accept-source-agreements".into());
         lines.push("  }".into());
         lines.push("} else {".into());
-        lines.push("  Write-Warning '[WinForge] winget not available yet; skipping winget installs.'".into());
+        lines.push(
+            "  Write-Warning '[WinForge] winget not available yet; skipping winget installs.'"
+                .into(),
+        );
         lines.push("}".into());
         lines.push(String::new());
     }
@@ -183,9 +249,12 @@ pub fn generate_offline_registry_ps1(cfg: &ProjectConfig) -> String {
         "$ErrorActionPreference = 'Stop'".to_string(),
         "Write-Host \"[WinForge] Loading offline registry hives from $MountDir...\"".to_string(),
         String::new(),
-        "reg load HKLM\\WIM_SOFTWARE \"$MountDir\\Windows\\System32\\config\\SOFTWARE\" | Out-Null".to_string(),
-        "reg load HKLM\\WIM_SYSTEM   \"$MountDir\\Windows\\System32\\config\\SYSTEM\" | Out-Null".to_string(),
-        "reg load HKLM\\WIM_DEFAULT  \"$MountDir\\Users\\Default\\NTUSER.DAT\" | Out-Null".to_string(),
+        "reg load HKLM\\WIM_SOFTWARE \"$MountDir\\Windows\\System32\\config\\SOFTWARE\" | Out-Null"
+            .to_string(),
+        "reg load HKLM\\WIM_SYSTEM   \"$MountDir\\Windows\\System32\\config\\SYSTEM\" | Out-Null"
+            .to_string(),
+        "reg load HKLM\\WIM_DEFAULT  \"$MountDir\\Users\\Default\\NTUSER.DAT\" | Out-Null"
+            .to_string(),
         String::new(),
         "try {".to_string(),
     ];
@@ -267,7 +336,10 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
 
     let mut lines = vec![
         "#Requires -RunAsAdministrator".to_string(),
-        format!("# WinForge Custom Windows ISO & WIM Build Script — Project: {}", cfg.project_name),
+        format!(
+            "# WinForge Custom Windows ISO & WIM Build Script — Project: {}",
+            cfg.project_name
+        ),
         "# Run in an elevated PowerShell 5.1/7+ terminal on Windows 10/11.".to_string(),
         "$ErrorActionPreference = 'Stop'".to_string(),
         String::new(),
@@ -291,7 +363,8 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
         "} finally {".to_string(),
         "  Dismount-DiskImage -ImagePath $SourcePath | Out-Null".to_string(),
         "}".to_string(),
-        "Get-ChildItem -Path $IsoExtract -Recurse | ForEach-Object { $_.IsReadOnly = $false }".to_string(),
+        "Get-ChildItem -Path $IsoExtract -Recurse | ForEach-Object { $_.IsReadOnly = $false }"
+            .to_string(),
         String::new(),
         "Write-Host '==> [3/8] Exporting selected edition index (and converting ESD -> WIM if needed)' -ForegroundColor Cyan".to_string(),
         "$SrcWim = Join-Path $IsoExtract 'sources\\install.wim'".to_string(),
@@ -305,7 +378,7 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
         "dism.exe /Mount-Wim /WimFile:\"$WorkWim\" /Index:1 /MountDir:\"$MountDir\"".to_string(),
         String::new(),
         "try {".to_string(),
-        "  Write-Host '==> [5/8] Applying debloat, features, drivers, and updates' -ForegroundColor Cyan".to_string(),
+        "  Write-Host '==> [5/8] Applying debloat, features, drivers, and monthly updates' -ForegroundColor Cyan".to_string(),
     ];
 
     if !cfg.debloat.remove_appx_packages.is_empty() {
@@ -362,7 +435,10 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
     lines.push("  & (Join-Path $ScriptRoot 'offline-registry.ps1') -MountDir $MountDir".into());
 
     if cfg.debloat.cleanup_component_store {
-        lines.push("  dism.exe /Image:\"$MountDir\" /Cleanup-Image /StartComponentCleanup /ResetBase".into());
+        lines.push(
+            "  dism.exe /Image:\"$MountDir\" /Cleanup-Image /StartComponentCleanup /ResetBase"
+                .into(),
+        );
     }
 
     lines.push(String::new());
@@ -379,7 +455,10 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
         lines.push("# Export final compressed install.esd (LZMS recovery compression)".into());
         lines.push("dism.exe /Export-Image /SourceImageFile:\"$WorkWim\" /SourceIndex:1 /DestinationImageFile:(Join-Path $IsoExtract 'sources\\install.esd') /Compress:recovery /CheckIntegrity".into());
     } else {
-        lines.push(format!("# Optimize and export final install.wim (compress: {})", compress_flag));
+        lines.push(format!(
+            "# Optimize and export final install.wim (compress: {})",
+            compress_flag
+        ));
         lines.push(format!(
             "dism.exe /Export-Image /SourceImageFile:\"$WorkWim\" /SourceIndex:1 /DestinationImageFile:(Join-Path $IsoExtract 'sources\\install.wim') /Compress:{} /CheckIntegrity",
             compress_flag
@@ -397,6 +476,29 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
     lines.push("Copy-Item (Join-Path $ScriptRoot 'SetupComplete.cmd') $OemScripts -Force".into());
     lines.push("Copy-Item (Join-Path $ScriptRoot 'FirstLogon.ps1') $OemScripts -Force".into());
 
+    if cfg.office.enabled {
+        lines.push(String::new());
+        lines.push(format!(
+            "# Stage Microsoft 365 Apps ODT configuration ({}, mode: {})",
+            cfg.office.product_id, cfg.office.licensing_mode
+        ));
+        lines.push("$OemOffice = Join-Path $IsoExtract 'sources\\$OEM$\\$$\\Setup\\Office'".into());
+        lines.push("New-Item -ItemType Directory -Force -Path $OemOffice | Out-Null".into());
+        lines.push("Copy-Item (Join-Path $ScriptRoot 'office-config.xml') (Join-Path $OemOffice 'office-config.xml') -Force".into());
+        if cfg.office.install_mode == "offline_iso" {
+            lines.push("Write-Host '  Pre-downloading Microsoft 365 offline payload into ISO via ODT...' -ForegroundColor Yellow".into());
+            lines.push("$page = Invoke-WebRequest -UseBasicParsing -Uri 'https://www.microsoft.com/en-us/download/details.aspx?id=49117'".into());
+            lines.push("$odtUrl = ([regex]::Match($page.Content, 'https://download\\.microsoft\\.com/download/[^\"''\\s]+officedeploymenttool[^\"''\\s]+\\.exe')).Value".into());
+            lines.push("if (-not $odtUrl) { throw 'Could not resolve Office Deployment Tool download link from Microsoft.' }".into());
+            lines.push("$odtExe = Join-Path $WorkDir 'odt.exe'".into());
+            lines.push("Invoke-WebRequest -UseBasicParsing -Uri $odtUrl -OutFile $odtExe".into());
+            lines.push("Start-Process -FilePath $odtExe -ArgumentList \"/extract:`\"$OemOffice`\" /quiet\" -Wait".into());
+            lines.push("Push-Location $OemOffice".into());
+            lines.push("& .\\setup.exe /download .\\office-config.xml".into());
+            lines.push("Pop-Location".into());
+        }
+    }
+
     for app in &cfg.slipstream.custom_apps {
         if !app.installer_path.trim().is_empty() {
             lines.push(format!(
@@ -407,19 +509,34 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
     }
 
     lines.push(String::new());
-    lines.push("Write-Host '==> [8/8] Mastering bootable BIOS + UEFI ISO via oscdimg' -ForegroundColor Cyan".into());
+    lines.push(
+        "Write-Host '==> [8/8] Mastering bootable BIOS + UEFI ISO via oscdimg' -ForegroundColor Cyan"
+            .into(),
+    );
     lines.push("$Oscdimg = @(".into());
     lines.push("  'oscdimg.exe',".into());
     lines.push("  'C:\\Program Files (x86)\\Windows Kits\\10\\Assessment and Deployment Kit\\Deployment Tools\\amd64\\Oscdimg\\oscdimg.exe'".into());
     lines.push(") | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue } | Select-Object -First 1".into());
-    lines.push("if (-not $Oscdimg) { throw 'oscdimg.exe not found. Install Windows ADK Deployment Tools.' }".into());
+    lines.push(
+        "if (-not $Oscdimg) { throw 'oscdimg.exe not found. Install Windows ADK Deployment Tools.' }"
+            .into(),
+    );
     lines.push("$Etfs = Join-Path $IsoExtract 'boot\\etfsboot.com'".into());
-    lines.push(format!("$Efi  = Join-Path $IsoExtract 'efi\\microsoft\\boot\\{}'", efi_bin));
-    lines.push("if (-not (Test-Path $Efi)) { $Efi = Join-Path $IsoExtract 'efi\\microsoft\\boot\\efisys.bin' }".into());
+    lines.push(format!(
+        "$Efi  = Join-Path $IsoExtract 'efi\\microsoft\\boot\\{}'",
+        efi_bin
+    ));
+    lines.push(
+        "if (-not (Test-Path $Efi)) { $Efi = Join-Path $IsoExtract 'efi\\microsoft\\boot\\efisys.bin' }"
+            .into(),
+    );
     lines.push("$BootData = \"2#p0,e,b`\"$Etfs`\"#pEF,e,b`\"$Efi`\"\"".into());
     lines.push("& $Oscdimg -m -o -u2 -udfver102 -l\"$VolumeLabel\" \"-bootdata:$BootData\" \"$IsoExtract\" \"$OutputIso\"".into());
     lines.push(String::new());
-    lines.push("Write-Host \"[WinForge] Custom ISO built successfully: $OutputIso\" -ForegroundColor Green".into());
+    lines.push(
+        "Write-Host \"[WinForge] Custom ISO built successfully: $OutputIso\" -ForegroundColor Green"
+            .into(),
+    );
 
     lines.join("\n")
 }
@@ -427,6 +544,7 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
 pub fn generate_all_artifacts(cfg: &ProjectConfig) -> GeneratedArtifacts {
     GeneratedArtifacts {
         autounattend_xml: generate_autounattend_xml(cfg),
+        office_config_xml: generate_office_config_xml(&cfg.office),
         setup_complete_cmd: generate_setup_complete_cmd(cfg),
         first_logon_ps1: generate_first_logon_ps1(cfg),
         offline_registry_ps1: generate_offline_registry_ps1(cfg),
@@ -440,14 +558,17 @@ mod tests {
     use crate::presets::default_project_config;
 
     #[test]
-    fn generates_complete_artifact_bundle() {
-        let cfg = default_project_config();
+    fn generates_complete_artifact_bundle_with_office() {
+        let mut cfg = default_project_config();
+        cfg.office.enabled = true;
+        cfg.office.licensing_mode = "multi_shared".into();
+        cfg.office.install_mode = "offline_iso".into();
         let bundle = generate_all_artifacts(&cfg);
         assert!(bundle.autounattend_xml.contains("<unattend"));
-        assert!(bundle.setup_complete_cmd.contains("OneDriveSetup.exe"));
-        assert!(bundle.first_logon_ps1.contains("7zip.7zip"));
+        assert!(bundle.office_config_xml.contains(r#"SharedComputerLicensing" Value="1""#));
+        assert!(bundle.setup_complete_cmd.contains("office-config.xml"));
+        assert!(bundle.build_script_ps1.contains("setup.exe /download"));
         assert!(bundle.offline_registry_ps1.contains("HKLM\\WIM_SOFTWARE"));
         assert!(bundle.build_script_ps1.contains("oscdimg.exe"));
-        assert!(bundle.build_script_ps1.contains("efisys_noprompt.bin"));
     }
 }

@@ -7,6 +7,9 @@ import type {
   HostEnvironment,
   ProjectConfig,
   SourceInspection,
+  UpdateDownloadProgress,
+  UpdateDownloadResult,
+  UpdateScanResult,
 } from '../types';
 import { generateArtifactsLocal } from './generators';
 
@@ -57,8 +60,90 @@ export async function inspectSource(sourcePath: string): Promise<SourceInspectio
     hasEfiBoot: sourceType === 'iso',
     hasBiosBoot: sourceType === 'iso',
     totalSizeBytes: 5_812_453_376,
+    detectedOsLabel: 'Windows 11 Version 24H2',
+    detectedVersion: '10.0.26100.1742',
+    detectedArch: 'x64',
     indexes: SAMPLE_WIM_INDEXES,
   };
+}
+
+export async function scanMonthlyUpdates(params: {
+  osVersion: string;
+  arch: string;
+  editionName: string;
+  includePreview: boolean;
+}): Promise<UpdateScanResult> {
+  if (isTauriRuntime()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<UpdateScanResult>('scan_monthly_updates', params);
+  }
+  const label = params.osVersion.includes('26200')
+    ? 'Windows 11 Version 25H2'
+    : params.osVersion.includes('19045')
+      ? 'Windows 10 Version 22H2'
+      : 'Windows 11 Version 24H2';
+
+  return {
+    detectedOsLabel: label,
+    detectedVersion: params.osVersion || '10.0.26100.1742',
+    detectedArch: params.arch || 'x64',
+    searchQuery: `Cumulative Update for ${label} for ${params.arch || 'x64'}-based Systems`,
+    updates: [
+      {
+        updateId: 'preview-monthly-lcu-01',
+        kbNumber: 'KB5072033',
+        title: `2026-12 Cumulative Update for ${label} for ${params.arch || 'x64'}-based Systems (KB5072033)`,
+        products: label,
+        classification: 'Security Updates',
+        lastUpdated: '12/08/2026',
+        sizeDisplay: '3.48 GB',
+        isCumulativeOs: true,
+        isPreview: false,
+        catalogUrl: 'https://www.catalog.update.microsoft.com/Search.aspx?q=KB5072033',
+      },
+      {
+        updateId: 'preview-dotnet-cu-02',
+        kbNumber: 'KB5071449',
+        title: `2026-12 Cumulative Update for .NET Framework 3.5 and 4.8.1 for ${label} for ${params.arch || 'x64'} (KB5071449)`,
+        products: label,
+        classification: 'Security Updates',
+        lastUpdated: '12/08/2026',
+        sizeDisplay: '74.2 MB',
+        isCumulativeOs: false,
+        isPreview: false,
+        catalogUrl: 'https://www.catalog.update.microsoft.com/Search.aspx?q=KB5071449',
+      },
+    ],
+  };
+}
+
+export async function downloadCatalogUpdate(
+  updateId: string,
+  destDir: string
+): Promise<UpdateDownloadResult> {
+  if (isTauriRuntime()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return invoke<UpdateDownloadResult>('download_catalog_update', { updateId, destDir });
+  }
+  await new Promise((r) => setTimeout(r, 450));
+  return {
+    updateId,
+    downloadedFiles: [
+      `${destDir}\\windows11.0-kb5043080-x64_checkpoint.msu`,
+      `${destDir}\\windows11.0-kb5072033-x64_monthly.msu`,
+    ],
+  };
+}
+
+export async function subscribeUpdateDownloadProgress(
+  onProgress: (evt: UpdateDownloadProgress) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  const unlisten = await listen<UpdateDownloadProgress>('update://progress', (e) =>
+    onProgress(e.payload)
+  );
+  return () => unlisten();
 }
 
 export async function generateArtifacts(config: ProjectConfig): Promise<GeneratedArtifacts> {
@@ -77,13 +162,17 @@ export async function exportBuildBundle(
     const { invoke } = await import('@tauri-apps/api/core');
     return invoke<ExportBundleResult>('export_build_bundle', { config, targetDir });
   }
-  // Browser fallback: download individual key scripts or combined JSON/PS1
   const artifacts = generateArtifactsLocal(config);
   downloadTextFile('build-iso.ps1', artifacts.buildScriptPs1);
   downloadTextFile('autounattend.xml', artifacts.autounattendXml);
+  if (config.office.enabled) {
+    downloadTextFile('office-config.xml', artifacts.officeConfigXml);
+  }
   return {
     outputDir: targetDir || 'Browser Downloads',
-    files: ['build-iso.ps1', 'autounattend.xml'],
+    files: config.office.enabled
+      ? ['build-iso.ps1', 'autounattend.xml', 'office-config.xml']
+      : ['build-iso.ps1', 'autounattend.xml'],
   };
 }
 

@@ -15,7 +15,7 @@ import { SlipstreamView } from './components/SlipstreamView';
 import { SourceView } from './components/SourceView';
 import { TweaksView } from './components/TweaksView';
 import { UnattendView } from './components/UnattendView';
-import { createDefaultProjectConfig, PRESETS } from './data/catalog';
+import { createDefaultOfficeConfig, createDefaultProjectConfig, PRESETS } from './data/catalog';
 import {
   detectEnvironment,
   inspectSource,
@@ -180,7 +180,7 @@ export function App() {
       if (typeof picked === 'string' && picked) {
         try {
           const loaded = await loadProfileFile(picked);
-          setConfig(loaded);
+          setConfig({ ...loaded, office: loaded.office ?? createDefaultOfficeConfig() });
           notify(`Loaded profile: ${loaded.projectName}`);
         } catch (err) {
           notify(`Invalid profile: ${String(err)}`);
@@ -321,9 +321,11 @@ export function App() {
             {activeTab === 'slipstream' && (
               <SlipstreamView
                 config={config}
+                inspection={inspection}
                 onChange={setConfig}
                 onBack={() => goStep(-1)}
                 onNext={() => goStep(1)}
+                onNotify={notify}
               />
             )}
 

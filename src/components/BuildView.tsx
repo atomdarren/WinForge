@@ -43,6 +43,7 @@ interface BuildViewProps {
 type ArtifactTab =
   | 'buildScriptPs1'
   | 'autounattendXml'
+  | 'officeConfigXml'
   | 'offlineRegistryPs1'
   | 'setupCompleteCmd'
   | 'firstLogonPs1';
@@ -50,6 +51,7 @@ type ArtifactTab =
 const ARTIFACT_TABS: Array<{ id: ArtifactTab; filename: string; label: string }> = [
   { id: 'buildScriptPs1', filename: 'build-iso.ps1', label: 'build-iso.ps1' },
   { id: 'autounattendXml', filename: 'autounattend.xml', label: 'autounattend.xml' },
+  { id: 'officeConfigXml', filename: 'office-config.xml', label: 'office-config.xml' },
   { id: 'offlineRegistryPs1', filename: 'offline-registry.ps1', label: 'offline-registry.ps1' },
   { id: 'setupCompleteCmd', filename: 'SetupComplete.cmd', label: 'SetupComplete.cmd' },
   { id: 'firstLogonPs1', filename: 'FirstLogon.ps1', label: 'FirstLogon.ps1' },

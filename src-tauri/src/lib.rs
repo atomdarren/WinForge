@@ -1,9 +1,11 @@
 pub mod builder;
 pub mod env;
 pub mod models;
+pub mod office;
 pub mod presets;
 pub mod scripts;
 pub mod unattend;
+pub mod updates;
 pub mod wim;
 
 use std::fs;
@@ -14,6 +16,7 @@ use tauri::{AppHandle, State};
 
 use crate::models::{
     ExportBundleResult, GeneratedArtifacts, HostEnvironment, ProjectConfig, SourceInspection,
+    UpdateDownloadResult, UpdateScanResult,
 };
 
 pub struct BuildState {
@@ -43,6 +46,25 @@ fn get_default_config() -> ProjectConfig {
 #[tauri::command]
 fn inspect_source(source_path: String) -> Result<SourceInspection, String> {
     wim::inspect_source_file(&source_path)
+}
+
+#[tauri::command]
+async fn scan_monthly_updates(
+    os_version: String,
+    arch: String,
+    edition_name: String,
+    include_preview: bool,
+) -> Result<UpdateScanResult, String> {
+    updates::scan_monthly_updates(&os_version, &arch, &edition_name, include_preview).await
+}
+
+#[tauri::command]
+async fn download_catalog_update(
+    app: AppHandle,
+    update_id: String,
+    dest_dir: String,
+) -> Result<UpdateDownloadResult, String> {
+    updates::download_catalog_update(app, update_id, dest_dir).await
 }
 
 #[tauri::command]
@@ -107,6 +129,8 @@ pub fn run() {
             detect_environment,
             get_default_config,
             inspect_source,
+            scan_monthly_updates,
+            download_catalog_update,
             generate_artifacts,
             export_build_bundle,
             save_profile,

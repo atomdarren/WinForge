@@ -1,28 +1,71 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Building2,
+  CheckCircle2,
+  CloudDownload,
+  Copy,
   Cpu,
   Download,
+  Eye,
+  EyeOff,
   FolderPlus,
+  MonitorSmartphone,
   PackagePlus,
   Plus,
+  RefreshCw,
+  Search,
   Terminal,
   Trash2,
+  User,
+  Users,
 } from 'lucide-react';
-import { WINGET_CATALOG } from '../data/catalog';
-import { pickFileDialog } from '../lib/bridge';
-import type { CustomAppEntry, ProjectConfig } from '../types';
+import {
+  OFFICE_CHANNELS,
+  OFFICE_EXCLUDABLE_APPS,
+  OFFICE_PRODUCTS,
+  OS_RELEASE_TARGETS,
+  WINGET_CATALOG,
+} from '../data/catalog';
+import {
+  downloadCatalogUpdate,
+  downloadTextFile,
+  pickFileDialog,
+  scanMonthlyUpdates,
+  subscribeUpdateDownloadProgress,
+} from '../lib/bridge';
+import { generateOfficeConfigXmlLocal } from '../lib/generators';
+import type {
+  CatalogUpdate,
+  CustomAppEntry,
+  OfficeConfig,
+  ProjectConfig,
+  SourceInspection,
+  UpdateDownloadProgress,
+  UpdateScanResult,
+} from '../types';
 
 interface SlipstreamViewProps {
   config: ProjectConfig;
+  inspection: SourceInspection | null;
   onChange: (updater: (prev: ProjectConfig) => ProjectConfig) => void;
   onBack: () => void;
   onNext: () => void;
+  onNotify: (msg: string) => void;
 }
 
-export function SlipstreamView({ config, onChange, onBack, onNext }: SlipstreamViewProps) {
+export function SlipstreamView({
+  config,
+  inspection,
+  onChange,
+  onBack,
+  onNext,
+  onNotify,
+}: SlipstreamViewProps) {
   const s = config.slipstream;
+  const o365 = config.office;
+
   const [driverInput, setDriverInput] = useState('');
   const [updateInput, setUpdateInput] = useState('');
   const [wingetInput, setWingetInput] = useState('');
@@ -30,9 +73,100 @@ export function SlipstreamView({ config, onChange, onBack, onNext }: SlipstreamV
   const [appPath, setAppPath] = useState('');
   const [appArgs, setAppArgs] = useState('/S');
   const [appPhase, setAppPhase] = useState<'setupcomplete' | 'firstlogon'>('setupcomplete');
+  const [showOfficeXml, setShowOfficeXml] = useState(false);
+
+  // Monthly Cumulative Update scanner state
+  const [targetOsIdx, setTargetOsIdx] = useState(1); // default Windows 11 24H2 when no ISO inspected
+  const [targetArch, setTargetArch] = useState<'x64' | 'arm64'>('x64');
+  const [includePreview, setIncludePreview] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanResult, setScanResult] = useState<UpdateScanResult | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [dlProgress, setDlProgress] = useState<UpdateDownloadProgress | null>(null);
+
+  useEffect(() => {
+    let unlisten = () => {};
+    void subscribeUpdateDownloadProgress((evt) => {
+      setDlProgress(evt);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => unlisten();
+  }, []);
 
   const setS = (patch: Partial<ProjectConfig['slipstream']>) =>
     onChange((prev) => ({ ...prev, slipstream: { ...prev.slipstream, ...patch } }));
+
+  const setOffice = (patch: Partial<OfficeConfig>) =>
+    onChange((prev) => ({ ...prev, office: { ...prev.office, ...patch } }));
+
+  const handleScanMonthlyUpdates = async () => {
+    setScanning(true);
+    setScanError(null);
+    try {
+      const manualTarget = OS_RELEASE_TARGETS[targetOsIdx] ?? OS_RELEASE_TARGETS[1];
+      const osVersion = inspection?.detectedVersion || manualTarget.version;
+      const arch = inspection?.detectedArch || targetArch;
+      const editionName =
+        inspection?.indexes.find((i) => i.index === config.source.selectedIndex)?.name ||
+        config.source.selectedEditionName ||
+        manualTarget.edition;
+
+      const res = await scanMonthlyUpdates({
+        osVersion,
+        arch,
+        editionName,
+        includePreview,
+      });
+      setScanResult(res);
+      onNotify(`Found ${res.updates.length} updates for ${res.detectedOsLabel} (${res.detectedArch})`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setScanError(msg);
+      onNotify(`Update scan failed: ${msg}`);
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleDownloadUpdate = async (upd: CatalogUpdate) => {
+    setDownloadingId(upd.updateId);
+    setDlProgress({
+      updateId: upd.updateId,
+      fileName: `Resolving ${upd.kbNumber || 'update'} links...`,
+      fileIndex: 0,
+      totalFiles: 0,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      percent: 0,
+      status: 'resolving',
+    });
+    try {
+      const destDir = `${config.source.workDir || 'C:\\WinForgeWork'}\\updates`;
+      const res = await downloadCatalogUpdate(upd.updateId, destDir);
+      if (res.downloadedFiles.length > 0) {
+        onChange((prev) => ({
+          ...prev,
+          slipstream: {
+            ...prev.slipstream,
+            updatePackages: Array.from(
+              new Set([...prev.slipstream.updatePackages, ...res.downloadedFiles])
+            ),
+          },
+        }));
+        onNotify(
+          `Downloaded & queued ${res.downloadedFiles.length} package(s) for ${upd.kbNumber || upd.title}`
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onNotify(`Download failed: ${msg}`);
+    } finally {
+      setDownloadingId(null);
+      setDlProgress(null);
+    }
+  };
 
   const addDriverFolder = async () => {
     const picked = await pickFileDialog({
@@ -99,26 +233,507 @@ export function SlipstreamView({ config, onChange, onBack, onNext }: SlipstreamV
     });
   };
 
+  const toggleOfficeExclude = (appId: string) => {
+    const has = o365.excludeApps.includes(appId);
+    setOffice({
+      excludeApps: has
+        ? o365.excludeApps.filter((x) => x !== appId)
+        : [...o365.excludeApps, appId],
+    });
+  };
+
+  const officeXmlPreview = showOfficeXml ? generateOfficeConfigXmlLocal(o365) : '';
+
   return (
     <>
       <div className="view-header">
         <div>
-          <h1>Slipstream Drivers, Updates &amp; Custom Apps</h1>
+          <h1>Updates, Office 365, Drivers &amp; Custom Apps</h1>
           <p>
-            Integrate .inf hardware drivers and .msu/.cab updates directly into the WIM, and
-            bundle silent installers or Winget packages into `$OEM$`.
+            Scan your ISO to fetch Microsoft&apos;s latest monthly cumulative update (.msu), configure
+            Microsoft 365 (Single-User or Multi-User Shared Computer Activation), and slipstream drivers &amp; apps.
           </p>
         </div>
       </div>
 
-      {/* Drivers & Updates */}
+      {/* 1. Monthly Windows Cumulative Update Scanner */}
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">
+              <CloudDownload size={16} />
+              Monthly Cumulative Update Scanner (Microsoft Update Catalog)
+            </h2>
+            <p className="panel-subtitle">
+              Detects your ISO&apos;s Windows version &amp; build, finds the latest Patch Tuesday monthly
+              cumulative update (.msu), and downloads all required checkpoint packages into DISM.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            {inspection ? (
+              <span className="tag accent mono">
+                ISO Detected: {inspection.detectedOsLabel} ({inspection.detectedVersion}) · {inspection.detectedArch}
+              </span>
+            ) : (
+              <span className="tag warn">No ISO inspected yet (using manual target below)</span>
+            )}
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 10,
+            alignItems: 'flex-end',
+            marginBottom: 14,
+          }}
+        >
+          {!inspection && (
+            <>
+              <div className="field" style={{ minWidth: 230, flex: 1 }}>
+                <label htmlFor="manual-os-select">Target Windows Release</label>
+                <select
+                  id="manual-os-select"
+                  className="select"
+                  value={targetOsIdx}
+                  onChange={(e) => setTargetOsIdx(Number(e.target.value))}
+                >
+                  {OS_RELEASE_TARGETS.map((t, i) => (
+                    <option key={`${t.label}-${i}`} value={i}>
+                      {t.label} (Build {t.version})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field" style={{ width: 130 }}>
+                <label htmlFor="manual-arch-select">Architecture</label>
+                <select
+                  id="manual-arch-select"
+                  className="select"
+                  value={targetArch}
+                  onChange={(e) => setTargetArch(e.target.value as 'x64' | 'arm64')}
+                >
+                  <option value="x64">x64</option>
+                  <option value="arm64">ARM64</option>
+                </select>
+              </div>
+            </>
+          )}
+
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+              fontSize: 12.5,
+              color: 'var(--text-secondary)',
+              cursor: 'pointer',
+              padding: '8px 4px',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={includePreview}
+              onChange={(e) => setIncludePreview(e.target.checked)}
+            />
+            Include optional Preview updates
+          </label>
+
+          <button
+            id="btn-scan-monthly-updates"
+            type="button"
+            className="btn btn-primary"
+            disabled={scanning}
+            onClick={handleScanMonthlyUpdates}
+          >
+            {scanning ? <RefreshCw size={14} /> : <Search size={14} />}
+            {scanning ? 'Scanning Microsoft Catalog...' : 'Scan for Monthly Cumulative Update'}
+          </button>
+        </div>
+
+        {scanError && (
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 6,
+              background: 'var(--danger-soft)',
+              color: 'var(--danger)',
+              fontSize: 12.5,
+              marginBottom: 12,
+            }}
+          >
+            {scanError}
+          </div>
+        )}
+
+        {dlProgress && (
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--accent-border)',
+              background: 'var(--accent-soft)',
+              marginBottom: 12,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: 12,
+                marginBottom: 6,
+              }}
+            >
+              <span className="mono">
+                {dlProgress.totalFiles > 0
+                  ? `Downloading file ${dlProgress.fileIndex}/${dlProgress.totalFiles}: ${dlProgress.fileName}`
+                  : dlProgress.fileName}
+              </span>
+              <span className="mono">{dlProgress.percent}%</span>
+            </div>
+            <div className="progress-track">
+              <div className="progress-fill" style={{ width: `${dlProgress.percent}%` }} />
+            </div>
+          </div>
+        )}
+
+        {scanResult && (
+          <div style={{ overflowX: 'auto' }}>
+            {scanResult.updates.length === 0 ? (
+              <div className="empty-state">
+                No updates matched query: <span className="mono">{scanResult.searchQuery}</span>
+              </div>
+            ) : (
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 108 }}>KB</th>
+                    <th>Update Title</th>
+                    <th style={{ width: 98 }}>Released</th>
+                    <th style={{ width: 92 }}>Size</th>
+                    <th style={{ width: 175 }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {scanResult.updates.map((upd) => {
+                    const isDownloading = downloadingId === upd.updateId;
+                    const alreadyQueued =
+                      upd.kbNumber !== '' &&
+                      s.updatePackages.some((p) =>
+                        p.toUpperCase().includes(upd.kbNumber.toUpperCase())
+                      );
+                    return (
+                      <tr key={upd.updateId} style={{ cursor: 'default' }}>
+                        <td className="mono" style={{ fontWeight: 600 }}>
+                          {upd.kbNumber || 'Update'}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                            <span>{upd.title}</span>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              {upd.isCumulativeOs && !upd.isPreview && (
+                                <span className="tag ok">Monthly Patch Tuesday LCU</span>
+                              )}
+                              {upd.isPreview && <span className="tag warn">Preview</span>}
+                              <span className="tag">{upd.classification}</span>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="mono">{upd.lastUpdated}</td>
+                        <td className="mono" style={{ fontWeight: 600 }}>
+                          {upd.sizeDisplay}
+                        </td>
+                        <td>
+                          {alreadyQueued ? (
+                            <span className="tag ok">
+                              <CheckCircle2 size={12} /> Queued in DISM
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              disabled={downloadingId !== null}
+                              onClick={() => handleDownloadUpdate(upd)}
+                            >
+                              <Download size={13} />
+                              {isDownloading ? 'Downloading...' : 'Download & Queue'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 2. Microsoft 365 Apps (Office 365) — Single-User or Multi-User */}
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">
+              <Building2 size={16} />
+              Microsoft 365 Apps (Office 365) Deployment
+            </h2>
+            <p className="panel-subtitle">
+              Official Microsoft Office Deployment Tool (ODT) setup with Single-User, Multi-User
+              Shared Computer Activation, or Device-Based Licensing
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              id="btn-toggle-office-xml"
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setShowOfficeXml((v) => !v)}
+            >
+              {showOfficeXml ? <EyeOff size={13} /> : <Eye size={13} />}
+              {showOfficeXml ? 'Hide XML' : 'Preview office-config.xml'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                downloadTextFile('office-config.xml', generateOfficeConfigXmlLocal(o365));
+                onNotify('Downloaded office-config.xml');
+              }}
+            >
+              <Download size={13} /> Download XML
+            </button>
+          </div>
+        </div>
+
+        <div
+          id="toggle-office-enabled"
+          className={`toggle-row ${o365.enabled ? 'checked' : ''}`}
+          style={{ marginBottom: 14 }}
+          onClick={() => setOffice({ enabled: !o365.enabled })}
+        >
+          <div className="toggle-copy">
+            <span className="toggle-title">Install Microsoft 365 / Office Apps automatically</span>
+            <span className="toggle-desc">
+              Generates office-config.xml and installs Word, Excel, PowerPoint, Outlook &amp; more silently via ODT
+            </span>
+          </div>
+          <span className="switch" />
+        </div>
+
+        {showOfficeXml && (
+          <div className="code-viewer" style={{ marginBottom: 14 }}>
+            <div className="code-toolbar">
+              <span className="mono" style={{ fontSize: 12, color: '#98a4b5' }}>
+                office-config.xml (ODT configuration)
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  navigator.clipboard.writeText(officeXmlPreview);
+                  onNotify('Copied office-config.xml');
+                }}
+              >
+                <Copy size={12} /> Copy XML
+              </button>
+            </div>
+            <pre className="code-pre">{officeXmlPreview}</pre>
+          </div>
+        )}
+
+        <div style={{ opacity: o365.enabled ? 1 : 0.52 }}>
+          {/* Single-User vs Multi-User Mode Selector */}
+          <div className="field" style={{ marginBottom: 14 }}>
+            <label>Activation &amp; Licensing Mode</label>
+            <div className="grid-3">
+              <div
+                id="office-mode-single"
+                className={`toggle-row ${o365.licensingMode === 'single' ? 'checked' : ''}`}
+                onClick={() => setOffice({ enabled: true, licensingMode: 'single' })}
+              >
+                <div className="toggle-copy">
+                  <span className="toggle-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <User size={14} /> Single-User
+                  </span>
+                  <span className="toggle-desc">
+                    Standard per-user license for dedicated personal or work PCs
+                  </span>
+                  <span className="toggle-code">SharedComputerLicensing=0</span>
+                </div>
+              </div>
+
+              <div
+                id="office-mode-multi"
+                className={`toggle-row ${o365.licensingMode === 'multi_shared' ? 'checked' : ''}`}
+                onClick={() => setOffice({ enabled: true, licensingMode: 'multi_shared' })}
+              >
+                <div className="toggle-copy">
+                  <span className="toggle-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Users size={14} /> Multi-User (Shared PC / RDS)
+                  </span>
+                  <span className="toggle-desc">
+                    Shared Computer Activation (SCA) for multi-user PCs, RDS &amp; AVD
+                  </span>
+                  <span className="toggle-code">SharedComputerLicensing=1</span>
+                </div>
+              </div>
+
+              <div
+                id="office-mode-device"
+                className={`toggle-row ${o365.licensingMode === 'device' ? 'checked' : ''}`}
+                onClick={() => setOffice({ enabled: true, licensingMode: 'device' })}
+              >
+                <div className="toggle-copy">
+                  <span className="toggle-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <MonitorSmartphone size={14} /> Device-Based License
+                  </span>
+                  <span className="toggle-desc">
+                    Licenses the Windows device itself (Enterprise / Education labs)
+                  </span>
+                  <span className="toggle-code">DeviceBasedLicensing=1</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid-3" style={{ marginBottom: 14 }}>
+            <div className="field">
+              <label htmlFor="office-product-select">Office 365 Product Suite</label>
+              <select
+                id="office-product-select"
+                className="select"
+                value={o365.productId}
+                onChange={(e) => {
+                  const prod = e.target.value as OfficeConfig['productId'];
+                  setOffice({
+                    productId: prod,
+                    channel: prod === 'ProPlus2024Volume' ? 'PerpetualVL2024' : o365.channel === 'PerpetualVL2024' ? 'Current' : o365.channel,
+                  });
+                }}
+              >
+                {OFFICE_PRODUCTS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="office-channel-select">Update Channel</label>
+              <select
+                id="office-channel-select"
+                className="select"
+                value={o365.channel}
+                onChange={(e) =>
+                  setOffice({ channel: e.target.value as OfficeConfig['channel'] })
+                }
+              >
+                {OFFICE_CHANNELS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="office-delivery-select">Installer Delivery Method</label>
+              <select
+                id="office-delivery-select"
+                className="select"
+                value={o365.installMode}
+                onChange={(e) =>
+                  setOffice({ installMode: e.target.value as OfficeConfig['installMode'] })
+                }
+              >
+                <option value="online_firstboot">
+                  Online on First Boot (Keeps ISO small, fetches latest ODT)
+                </option>
+                <option value="offline_iso">
+                  Offline Pre-Staged inside ISO ($OEM$ — +2.5 GB, zero internet needed)
+                </option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid-3" style={{ marginBottom: 14 }}>
+            <div className="field">
+              <label htmlFor="office-arch-select">Office Architecture</label>
+              <select
+                id="office-arch-select"
+                className="select"
+                value={o365.architecture}
+                onChange={(e) => setOffice({ architecture: e.target.value as '64' | '32' })}
+              >
+                <option value="64">64-bit (Recommended)</option>
+                <option value="32">32-bit (Legacy COM add-ins)</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="office-lang-select">Office Language</label>
+              <select
+                id="office-lang-select"
+                className="select"
+                value={o365.language}
+                onChange={(e) => setOffice({ language: e.target.value })}
+              >
+                <option value="MatchOS">Match Windows OS Language (MatchOS)</option>
+                <option value="en-US">English (United States) — en-US</option>
+                <option value="en-GB">English (United Kingdom) — en-GB</option>
+                <option value="de-DE">German — de-DE</option>
+                <option value="fr-FR">French — fr-FR</option>
+                <option value="es-ES">Spanish — es-ES</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label>Upgrade Behavior</label>
+              <div
+                className={`toggle-row ${o365.removeMsi ? 'checked' : ''}`}
+                style={{ padding: '7px 10px' }}
+                onClick={() => setOffice({ removeMsi: !o365.removeMsi })}
+              >
+                <span className="toggle-title" style={{ fontSize: 12.5 }}>
+                  Remove legacy MSI Office
+                </span>
+                <span className="switch" style={{ marginTop: 0 }} />
+              </div>
+            </div>
+          </div>
+
+          <div className="field">
+            <label>Exclude Unwanted Office Apps (click to toggle exclusion)</label>
+            <div className="pill-bar">
+              {OFFICE_EXCLUDABLE_APPS.map((app) => {
+                const excluded = o365.excludeApps.includes(app.id);
+                return (
+                  <button
+                    key={app.id}
+                    type="button"
+                    className={`pill ${excluded ? 'active' : ''}`}
+                    onClick={() => toggleOfficeExclude(app.id)}
+                  >
+                    {excluded ? `✕ Exclude ${app.label}` : `+ Include ${app.label}`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Drivers & Queued Windows Updates */}
       <div className="grid-2">
         <section className="panel">
           <div className="panel-header">
             <div>
               <h2 className="panel-title">
                 <Cpu size={15} />
-                Offline Driver Folders (`/Add-Driver /Recurse`)
+                Offline Driver Folders (/Add-Driver /Recurse)
               </h2>
               <p className="panel-subtitle">NVMe, Wi-Fi, VirtIO, chipset .inf directories</p>
             </div>
@@ -176,7 +791,7 @@ export function SlipstreamView({ config, onChange, onBack, onNext }: SlipstreamV
             onClick={() => setS({ forceUnsignedDrivers: !s.forceUnsignedDrivers })}
           >
             <div className="toggle-copy">
-              <span className="toggle-title">Allow Unsigned Drivers (`/ForceUnsigned`)</span>
+              <span className="toggle-title">Allow Unsigned Drivers (/ForceUnsigned)</span>
               <span className="toggle-desc">Permits injecting custom or legacy .inf drivers</span>
             </div>
             <span className="switch" />
@@ -188,9 +803,11 @@ export function SlipstreamView({ config, onChange, onBack, onNext }: SlipstreamV
             <div>
               <h2 className="panel-title">
                 <Download size={15} />
-                Windows Updates (`.msu` / `.cab`)
+                Queued Windows Updates ({s.updatePackages.length})
               </h2>
-              <p className="panel-subtitle">Cumulative updates, servicing stack, language packs</p>
+              <p className="panel-subtitle">
+                Applied via DISM /Add-Package (populated by the Monthly Scanner above or manual files)
+              </p>
             </div>
             <button type="button" className="btn btn-sm" onClick={addUpdateFiles}>
               <Plus size={13} /> Browse
@@ -200,7 +817,7 @@ export function SlipstreamView({ config, onChange, onBack, onNext }: SlipstreamV
           <div className="input-row" style={{ marginBottom: 10 }}>
             <input
               className="input mono"
-              placeholder="C:\Updates\windows11.0-kb5050009-x64.msu"
+              placeholder="C:\Updates\windows11.0-kb5072033-x64.msu"
               value={updateInput}
               onChange={(e) => setUpdateInput(e.target.value)}
             />
@@ -221,7 +838,9 @@ export function SlipstreamView({ config, onChange, onBack, onNext }: SlipstreamV
 
           <div className="item-list">
             {s.updatePackages.length === 0 ? (
-              <div className="empty-state">No .msu or .cab update packages queued</div>
+              <div className="empty-state">
+                No .msu or .cab update packages queued — click &ldquo;Scan for Monthly Cumulative Update&rdquo; above
+              </div>
             ) : (
               s.updatePackages.map((pkg) => (
                 <div key={pkg} className="item-row">
@@ -243,13 +862,13 @@ export function SlipstreamView({ config, onChange, onBack, onNext }: SlipstreamV
         </section>
       </div>
 
-      {/* Offline Staged Custom Installers ($OEM$) */}
+      {/* 4. Offline Staged Custom Installers ($OEM$) */}
       <section className="panel">
         <div className="panel-header">
           <div>
             <h2 className="panel-title">
               <PackagePlus size={16} />
-              Bundled Silent Installers (`sources\$OEM$\$$\Setup\Apps`)
+              Bundled Silent Installers (sources\$OEM$\$$\Setup\Apps)
             </h2>
             <p className="panel-subtitle">
               Copied inside the ISO and executed automatically offline during SetupComplete.cmd or FirstLogon.ps1
@@ -269,7 +888,7 @@ export function SlipstreamView({ config, onChange, onBack, onNext }: SlipstreamV
             />
           </div>
           <div className="field">
-            <label htmlFor="app-path-input">Installer Path (`.exe`, `.msi`, `.ps1`)</label>
+            <label htmlFor="app-path-input">Installer Path (.exe, .msi, .ps1)</label>
             <div className="input-row">
               <input
                 id="app-path-input"
@@ -340,7 +959,7 @@ export function SlipstreamView({ config, onChange, onBack, onNext }: SlipstreamV
         </div>
       </section>
 
-      {/* Winget First-Boot Catalog */}
+      {/* 5. Winget First-Boot Catalog */}
       <section className="panel">
         <div className="panel-header">
           <div>
@@ -394,7 +1013,7 @@ export function SlipstreamView({ config, onChange, onBack, onNext }: SlipstreamV
         </div>
       </section>
 
-      {/* Custom Script Hooks */}
+      {/* 6. Custom Script Hooks */}
       <section className="panel">
         <div className="panel-header">
           <h2 className="panel-title">

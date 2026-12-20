@@ -22,7 +22,55 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// Parses output from `dism /Get-WimInfo /WimFile:...` into structured edition entries.
+/// Maps a Windows build number & edition name to the human-readable Windows release label
+/// used in Microsoft Update Catalog searches (e.g. "Windows 11 Version 24H2").
+pub fn detect_os_release_label(version: &str, edition_name: &str) -> String {
+    let lower_name = edition_name.to_ascii_lowercase();
+    let is_server = lower_name.contains("server");
+
+    let build_num: u32 = version
+        .split('.')
+        .nth(2)
+        .and_then(|s| s.parse::<u32>().ok())
+        .or_else(|| {
+            // Fallback if version only contains build like "26100"
+            version
+                .split('.')
+                .find_map(|part| part.parse::<u32>().ok().filter(|&n| n >= 10240))
+        })
+        .unwrap_or(0);
+
+    if is_server {
+        return match build_num {
+            26100.. => "Windows Server 2025".into(),
+            20348..=26099 => "Windows Server 2022".into(),
+            17763..=20347 => "Windows Server 2019".into(),
+            _ => "Windows Server".into(),
+        };
+    }
+
+    match build_num {
+        26200.. => "Windows 11 Version 25H2".into(),
+        26100..=26199 => "Windows 11 Version 24H2".into(),
+        22631..=26099 => "Windows 11 Version 23H2".into(),
+        22621..=22630 => "Windows 11 Version 22H2".into(),
+        22000..=22620 => "Windows 11 Version 21H2".into(),
+        19045..=21999 => "Windows 10 Version 22H2".into(),
+        19044 => "Windows 10 Version 21H2".into(),
+        19043 => "Windows 10 Version 21H1".into(),
+        17763 => "Windows 10 Version 1809".into(),
+        _ => {
+            if lower_name.contains("windows 10") {
+                "Windows 10 Version 22H2".into()
+            } else {
+                "Windows 11 Version 24H2".into()
+            }
+        }
+    }
+}
+
+/// Parses output from `dism /Get-WimInfo /WimFile:...` (and optional detailed `/Index:N` output)
+/// into structured edition entries with version, service pack build, architecture, and languages.
 pub fn parse_dism_wim_info(output: &str) -> Vec<WimIndexInfo> {
     let mut results = Vec::new();
     let mut current: Option<WimIndexInfo> = None;
@@ -76,12 +124,28 @@ pub fn parse_dism_wim_info(output: &str) -> Vec<WimIndexInfo> {
                 }
                 "architecture" => {
                     if let Some(ref mut item) = current {
-                        item.architecture = v.to_string();
+                        item.architecture = match v.to_ascii_lowercase().as_str() {
+                            "x64" | "amd64" | "x86_64" => "x64".into(),
+                            "arm64" | "aarch64" => "arm64".into(),
+                            "x86" => "x86".into(),
+                            _ => v.to_string(),
+                        };
                     }
                 }
                 "version" => {
                     if let Some(ref mut item) = current {
                         item.version = v.to_string();
+                    }
+                }
+                "servicepack build" => {
+                    if let Some(ref mut item) = current {
+                        if !v.is_empty() && !item.version.is_empty() {
+                            // Append UBR if version only has 3 components like 10.0.26100
+                            let parts: Vec<&str> = item.version.split('.').collect();
+                            if parts.len() == 3 {
+                                item.version = format!("{}.{}", item.version, v);
+                            }
+                        }
                     }
                 }
                 _ => {}
@@ -94,6 +158,40 @@ pub fn parse_dism_wim_info(output: &str) -> Vec<WimIndexInfo> {
     }
 
     results
+}
+
+/// Parses detailed `dism /Get-WimInfo /WimFile:... /Index:1` fields (Version, ServicePack Build, Architecture).
+pub fn parse_dism_detail_meta(detail_output: &str) -> (String, String) {
+    let mut version = String::new();
+    let mut sp_build = String::new();
+    let mut arch = "x64".to_string();
+
+    for raw_line in detail_output.lines() {
+        let line = raw_line.trim();
+        if let Some((key, val)) = line.split_once(':') {
+            let k = key.trim().to_ascii_lowercase();
+            let v = val.trim();
+            match k.as_str() {
+                "version" => version = v.to_string(),
+                "servicepack build" => sp_build = v.to_string(),
+                "architecture" => {
+                    arch = match v.to_ascii_lowercase().as_str() {
+                        "x64" | "amd64" | "x86_64" => "x64".into(),
+                        "arm64" | "aarch64" => "arm64".into(),
+                        "x86" => "x86".into(),
+                        _ => v.to_string(),
+                    };
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if !version.is_empty() && !sp_build.is_empty() && version.split('.').count() == 3 {
+        version = format!("{}.{}", version, sp_build);
+    }
+
+    (version, arch)
 }
 
 /// Parses output from `wimlib-imagex info <file.wim|esd>` into structured edition entries.
@@ -146,6 +244,7 @@ pub fn parse_wimlib_info(output: &str) -> Vec<WimIndexInfo> {
                     if let Some(ref mut item) = current {
                         item.architecture = match v {
                             "x86_64" | "amd64" => "x64".into(),
+                            "aarch64" | "arm64" => "arm64".into(),
                             other => other.to_string(),
                         };
                     }
@@ -176,6 +275,13 @@ pub fn parse_wimlib_info(output: &str) -> Vec<WimIndexInfo> {
                             item.version = format!("{}.0.{}", item.version, v);
                         } else {
                             item.version = v.to_string();
+                        }
+                    }
+                }
+                "service pack build" => {
+                    if let Some(ref mut item) = current {
+                        if !v.is_empty() && !item.version.is_empty() && item.version.split('.').count() == 3 {
+                            item.version = format!("{}.{}", item.version, v);
                         }
                     }
                 }
@@ -220,7 +326,27 @@ pub fn inspect_source_file(source_path: &str) -> Result<SourceInspection, String
 
     match ext.as_str() {
         "wim" | "esd" => {
-            let indexes = query_wim_indexes(source_path)?;
+            let mut indexes = query_wim_indexes(source_path)?;
+            let first_name = indexes
+                .first()
+                .map(|i| i.name.clone())
+                .unwrap_or_else(|| "Windows 11".into());
+            let detected_version = indexes
+                .first()
+                .map(|i| i.version.clone())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "10.0.26100".into());
+            let detected_arch = indexes
+                .first()
+                .map(|i| i.architecture.clone())
+                .filter(|a| !a.is_empty())
+                .unwrap_or_else(|| "x64".into());
+            let detected_os_label = detect_os_release_label(&detected_version, &first_name);
+            for idx in &mut indexes {
+                if idx.version.is_empty() {
+                    idx.version = detected_version.clone();
+                }
+            }
             Ok(SourceInspection {
                 source_path: source_path.to_string(),
                 source_type: ext.clone(),
@@ -233,6 +359,9 @@ pub fn inspect_source_file(source_path: &str) -> Result<SourceInspection, String
                 has_efi_boot: false,
                 has_bios_boot: false,
                 total_size_bytes,
+                detected_os_label,
+                detected_version,
+                detected_arch,
                 indexes,
             })
         }
@@ -260,9 +389,27 @@ fn query_wim_indexes(wim_path: &str) -> Result<Vec<WimIndexInfo>, String> {
         }
 
         let stdout = String::from_utf8_lossy(&out.stdout);
-        let indexes = parse_dism_wim_info(&stdout);
+        let mut indexes = parse_dism_wim_info(&stdout);
         if indexes.is_empty() {
             return Err("DISM returned no WIM/ESD image indexes.".into());
+        }
+
+        // Also query /Index:1 for exact OS Version, ServicePack Build, and Architecture.
+        if let Ok(detail) = Command::new("dism.exe")
+            .args(["/Get-WimInfo", &format!("/WimFile:{}", wim_path), "/Index:1"])
+            .output()
+        {
+            if detail.status.success() {
+                let (ver, arch) = parse_dism_detail_meta(&String::from_utf8_lossy(&detail.stdout));
+                for idx in &mut indexes {
+                    if !ver.is_empty() {
+                        idx.version = ver.clone();
+                    }
+                    if !arch.is_empty() {
+                        idx.architecture = arch.clone();
+                    }
+                }
+            }
         }
         return Ok(indexes);
     }
@@ -298,7 +445,6 @@ fn query_wim_indexes(wim_path: &str) -> Result<Vec<WimIndexInfo>, String> {
 fn inspect_iso_archive(iso_path: &str, total_size_bytes: u64) -> Result<SourceInspection, String> {
     #[cfg(target_os = "windows")]
     {
-        // Mount ISO temporarily via PowerShell, inspect sources/install.wim or install.esd, then dismount.
         let escaped = iso_path.replace('\'', "''");
         let ps = format!(
             "$img = Mount-DiskImage -ImagePath '{}' -PassThru; \
@@ -312,7 +458,12 @@ fn inspect_iso_archive(iso_path: &str, total_size_bytes: u64) -> Result<SourceIn
                Write-Output ('TARGET=' + $target); \
                Write-Output ('EFI=' + $efi); \
                Write-Output ('BIOS=' + $bios); \
-               if ($target -ne '') {{ dism.exe /Get-WimInfo /WimFile:\"$target\" }} \
+               if ($target -ne '') {{ \
+                 Write-Output '---LIST_START---'; \
+                 dism.exe /Get-WimInfo /WimFile:\"$target\"; \
+                 Write-Output '---DETAIL_START---'; \
+                 dism.exe /Get-WimInfo /WimFile:\"$target\" /Index:1 \
+               }} \
              }} finally {{ Dismount-DiskImage -ImagePath '{}' | Out-Null }}",
             escaped, escaped
         );
@@ -349,7 +500,27 @@ fn inspect_iso_archive(iso_path: &str, total_size_bytes: u64) -> Result<SourceIn
         } else {
             "sources/install.wim".into()
         };
-        let indexes = parse_dism_wim_info(&stdout);
+
+        let (list_part, detail_part) = stdout
+            .split_once("---DETAIL_START---")
+            .unwrap_or((&stdout, ""));
+        let mut indexes = parse_dism_wim_info(list_part);
+        let (detected_version, detected_arch) = parse_dism_detail_meta(detail_part);
+
+        for idx in &mut indexes {
+            if !detected_version.is_empty() {
+                idx.version = detected_version.clone();
+            }
+            if !detected_arch.is_empty() {
+                idx.architecture = detected_arch.clone();
+            }
+        }
+
+        let first_name = indexes
+            .first()
+            .map(|i| i.name.clone())
+            .unwrap_or_else(|| "Windows 11".into());
+        let detected_os_label = detect_os_release_label(&detected_version, &first_name);
 
         return Ok(SourceInspection {
             source_path: iso_path.to_string(),
@@ -359,13 +530,19 @@ fn inspect_iso_archive(iso_path: &str, total_size_bytes: u64) -> Result<SourceIn
             has_efi_boot: has_efi,
             has_bios_boot: has_bios,
             total_size_bytes,
+            detected_os_label,
+            detected_version: if detected_version.is_empty() {
+                "10.0.26100".into()
+            } else {
+                detected_version
+            },
+            detected_arch,
             indexes,
         });
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        // Use 7z to list ISO contents cleanly without needing root mount.
         let list_out = Command::new("7z")
             .args(["l", "-slt", iso_path])
             .output()
@@ -402,6 +579,9 @@ fn inspect_iso_archive(iso_path: &str, total_size_bytes: u64) -> Result<SourceIn
             has_efi_boot: has_efi,
             has_bios_boot: has_bios,
             total_size_bytes,
+            detected_os_label: "Windows 11 Version 24H2".into(),
+            detected_version: "10.0.26100".into(),
+            detected_arch: "x64".into(),
             indexes: Vec::new(),
         })
     }
@@ -438,6 +618,30 @@ The operation completed successfully.
         assert_eq!(parsed[0].size_bytes, 18_452_193_280);
         assert_eq!(parsed[1].index, 6);
         assert_eq!(parsed[1].name, "Windows 11 Pro");
+    }
+
+    #[test]
+    fn parses_dism_detail_meta_and_maps_release() {
+        let detail = r#"
+Architecture : x64
+Version : 10.0.26100
+ServicePack Build : 1742
+"#;
+        let (ver, arch) = parse_dism_detail_meta(detail);
+        assert_eq!(ver, "10.0.26100.1742");
+        assert_eq!(arch, "x64");
+        assert_eq!(
+            detect_os_release_label(&ver, "Windows 11 Pro"),
+            "Windows 11 Version 24H2"
+        );
+        assert_eq!(
+            detect_os_release_label("10.0.26200.500", "Windows 11 Pro"),
+            "Windows 11 Version 25H2"
+        );
+        assert_eq!(
+            detect_os_release_label("10.0.19045.4291", "Windows 10 Pro"),
+            "Windows 10 Version 22H2"
+        );
     }
 
     #[test]

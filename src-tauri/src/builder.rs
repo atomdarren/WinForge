@@ -120,6 +120,7 @@ pub fn export_bundle_to_dir(
 
     let entries = [
         ("autounattend.xml", artifacts.autounattend_xml),
+        ("office-config.xml", artifacts.office_config_xml),
         ("SetupComplete.cmd", artifacts.setup_complete_cmd),
         ("FirstLogon.ps1", artifacts.first_logon_ps1),
         ("offline-registry.ps1", artifacts.offline_registry_ps1),

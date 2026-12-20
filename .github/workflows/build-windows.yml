@@ -67,12 +67,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { 'v0.1.0' }
+          $pkgVer = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "v$pkgVer" }
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag release-assets/* --clobber
           } else {
             gh release create $tag release-assets/* `
               --title "WinForge $tag (Windows x64)" `
-              --notes "Automated Windows x64 build containing the NSIS setup installer (.exe), MSI installer (.msi), and standalone portable binary (WinForge-portable-x64.exe). Run as Administrator for native DISM WIM servicing."
+              --notes "Automated Windows x64 build ($tag) containing NSIS setup installer (.exe), MSI installer (.msi), and standalone portable binary (WinForge-portable-x64.exe). Includes Microsoft 365 Single/Multi-User (SCA) ODT deployment and Monthly Cumulative Update Catalog scanner. Run as Administrator for native DISM WIM servicing."
           }

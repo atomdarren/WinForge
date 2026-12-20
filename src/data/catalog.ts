@@ -162,6 +162,56 @@ export const GENERIC_INSTALL_KEYS = [
   { label: 'Windows 11 / 10 Enterprise (KMS)', key: 'NPPR9-FWDCX-D2C8J-H872K-2YT43' },
 ];
 
+export const OFFICE_EXCLUDABLE_APPS = [
+  { id: 'Access', label: 'Access' },
+  { id: 'Bing', label: 'Bing Search Extension' },
+  { id: 'Groove', label: 'OneDrive for Business (Legacy Groove)' },
+  { id: 'Lync', label: 'Skype for Business (Lync)' },
+  { id: 'OneDrive', label: 'OneDrive Sync' },
+  { id: 'OneNote', label: 'OneNote' },
+  { id: 'Outlook', label: 'Outlook' },
+  { id: 'Publisher', label: 'Publisher' },
+  { id: 'Teams', label: 'Microsoft Teams' },
+];
+
+export const OFFICE_PRODUCTS = [
+  { id: 'O365ProPlusRetail', label: 'Microsoft 365 Apps for Enterprise (O365ProPlusRetail)' },
+  { id: 'O365BusinessRetail', label: 'Microsoft 365 Apps for Business (O365BusinessRetail)' },
+  { id: 'ProPlus2024Volume', label: 'Office LTSC 2024 Professional Plus (Volume)' },
+] as const;
+
+export const OFFICE_CHANNELS = [
+  { id: 'Current', label: 'Current Channel (Monthly features)' },
+  { id: 'MonthlyEnterprise', label: 'Monthly Enterprise Channel (Predictable monthly)' },
+  { id: 'SemiAnnual', label: 'Semi-Annual Enterprise Channel (Stability)' },
+  { id: 'PerpetualVL2024', label: 'PerpetualVL2024 (Office LTSC 2024 only)' },
+] as const;
+
+export const OS_RELEASE_TARGETS = [
+  { version: '10.0.26200', label: 'Windows 11 Version 25H2', edition: 'Windows 11 Pro' },
+  { version: '10.0.26100', label: 'Windows 11 Version 24H2', edition: 'Windows 11 Pro' },
+  { version: '10.0.22631', label: 'Windows 11 Version 23H2', edition: 'Windows 11 Pro' },
+  { version: '10.0.19045', label: 'Windows 10 Version 22H2', edition: 'Windows 10 Pro' },
+  { version: '10.0.26100', label: 'Windows Server 2025', edition: 'Windows Server 2025' },
+  { version: '10.0.20348', label: 'Windows Server 2022', edition: 'Windows Server 2022' },
+];
+
+export function createDefaultOfficeConfig(): ProjectConfig['office'] {
+  return {
+    enabled: false,
+    licensingMode: 'single',
+    productId: 'O365ProPlusRetail',
+    channel: 'Current',
+    architecture: '64',
+    language: 'MatchOS',
+    installMode: 'online_firstboot',
+    excludeApps: ['Groove', 'Lync', 'Bing', 'Publisher'],
+    removeMsi: true,
+    acceptEula: true,
+    autoUpdates: true,
+  };
+}
+
 export function createDefaultProjectConfig(): ProjectConfig {
   return {
     projectName: 'Win11_Clean_Pro',
@@ -223,6 +273,7 @@ export function createDefaultProjectConfig(): ProjectConfig {
         'taskbar_left_align',
       ],
     },
+    office: createDefaultOfficeConfig(),
     slipstream: {
       driverFolders: [],
       forceUnsignedDrivers: false,

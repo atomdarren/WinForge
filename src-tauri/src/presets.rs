@@ -1,6 +1,6 @@
 use crate::models::{
-    DebloatConfig, IsoOutputConfig, ProjectConfig, SlipstreamConfig, SourceConfig, TweaksConfig,
-    UnattendConfig,
+    DebloatConfig, IsoOutputConfig, OfficeConfig, ProjectConfig, SlipstreamConfig, SourceConfig,
+    TweaksConfig, UnattendConfig,
 };
 
 pub fn default_project_config() -> ProjectConfig {
@@ -83,6 +83,7 @@ pub fn default_project_config() -> ProjectConfig {
                 "taskbar_left_align".into(),
             ],
         },
+        office: OfficeConfig::default(),
         slipstream: SlipstreamConfig {
             driver_folders: vec![],
             force_unsigned_drivers: false,
