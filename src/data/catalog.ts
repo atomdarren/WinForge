@@ -425,7 +425,7 @@ export const PRESETS: PresetDefinition[] = [
         bypassCpu: false,
         bypassNro: true,
         disableBitlocker: false,
-        computerName: 'CORP-*',
+        computerName: 'CORP-WIN11',
       },
       debloat: {
         ...base.debloat,

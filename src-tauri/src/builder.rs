@@ -220,6 +220,43 @@ pub async fn run_master_iso_only(
 
     let bundle_dir = work_dir.join("bundle");
     export_bundle_to_dir(&cfg, &bundle_dir.to_string_lossy())?;
+
+    // Refresh autounattend.xml & $OEM$ deployment scripts in <workDir>\iso so fixes apply immediately
+    let iso_unattend = iso_extract.join("autounattend.xml");
+    if cfg.unattend.enabled {
+        fs::copy(bundle_dir.join("autounattend.xml"), &iso_unattend)
+            .map_err(|e| format!("Failed updating autounattend.xml in ISO workspace: {}", e))?;
+        emit_log(&app, "info", "Refreshed autounattend.xml in extracted ISO workspace");
+    } else if iso_unattend.exists() {
+        let _ = fs::remove_file(&iso_unattend);
+        emit_log(&app, "info", "Removed autounattend.xml from ISO workspace (unattend disabled)");
+    }
+
+    let oem_scripts = iso_extract
+        .join("sources")
+        .join("$OEM$")
+        .join("$$")
+        .join("Setup")
+        .join("Scripts");
+    fs::create_dir_all(&oem_scripts)
+        .map_err(|e| format!("Failed creating $OEM$ Scripts dir: {}", e))?;
+    let _ = fs::copy(bundle_dir.join("SetupComplete.cmd"), oem_scripts.join("SetupComplete.cmd"));
+    let _ = fs::copy(bundle_dir.join("FirstLogon.ps1"), oem_scripts.join("FirstLogon.ps1"));
+
+    if cfg.office.enabled {
+        let oem_office = iso_extract
+            .join("sources")
+            .join("$OEM$")
+            .join("$$")
+            .join("Setup")
+            .join("Office");
+        let _ = fs::create_dir_all(&oem_office);
+        let _ = fs::copy(
+            bundle_dir.join("office-config.xml"),
+            oem_office.join("office-config.xml"),
+        );
+    }
+
     emit_progress(&app, 8, 8, "master-only", "Phase 8/8: Mastering bootable ISO from existing workspace", 90, "running");
     emit_log(
         &app,

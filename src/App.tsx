@@ -141,6 +141,17 @@ export function App() {
         const preferred =
           result.indexes.find((i) => i.name.toLowerCase().includes('pro') && !i.name.endsWith(' N')) ??
           result.indexes[0];
+        const lowerPath = result.sourcePath.toLowerCase();
+        const detectedLocale =
+          lowerPath.includes('en-gb') || lowerPath.includes('en_gb')
+            ? { lang: 'en-GB', kbd: '0809:00000809', tz: 'GMT Standard Time' }
+            : lowerPath.includes('de-de') || lowerPath.includes('de_de')
+              ? { lang: 'de-DE', kbd: '0407:00000407', tz: 'W. Europe Standard Time' }
+              : lowerPath.includes('fr-fr') || lowerPath.includes('fr_fr')
+                ? { lang: 'fr-FR', kbd: '040c:0000040c', tz: 'Romance Standard Time' }
+                : lowerPath.includes('es-es') || lowerPath.includes('es_es')
+                  ? { lang: 'es-ES', kbd: '0c0a:0000040a', tz: 'Romance Standard Time' }
+                  : null;
         setConfig((prev) => ({
           ...prev,
           source: {
@@ -151,6 +162,14 @@ export function App() {
             selectedEditionName: preferred.name,
             convertEsdToWim: result.isEsd,
           },
+          unattend: detectedLocale
+            ? {
+                ...prev.unattend,
+                language: detectedLocale.lang,
+                keyboardLayout: detectedLocale.kbd,
+                timezone: detectedLocale.tz,
+              }
+            : prev.unattend,
         }));
       }
       notify(`Inspected ${result.imageFileInside} (${result.indexes.length} editions)`);

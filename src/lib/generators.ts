@@ -172,7 +172,7 @@ export function generateAutounattendXmlLocal(cfg: ProjectConfig): string {
           <InstallFrom>
             <MetaData wcm:action="add">
               <Key>/IMAGE/INDEX</Key>
-              <Value>${Math.max(1, cfg.source.selectedIndex)}</Value>
+              <Value>1</Value>
             </MetaData>
           </InstallFrom>
           <WillShowUI>OnError</WillShowUI>
@@ -200,6 +200,16 @@ ${specCmds
       </RunSynchronous>
     </component>\n`
     : '';
+
+  const rawName = u.computerName.trim();
+  const safeComputerName =
+    !rawName || rawName.includes('*')
+      ? '*'
+      : rawName
+          .replace(/[^A-Za-z0-9-]/g, '')
+          .slice(0, 15)
+          .replace(/^-+|-+$/g, '') || '*';
+  const finalComputerName = /^\d+$/.test(safeComputerName) ? '*' : safeComputerName;
 
   const userAccounts =
     u.createLocalUser && u.username.trim()
@@ -242,6 +252,7 @@ ${specCmds
       <InputLocale>${xmlEscape(kbd)}</InputLocale>
       <SystemLocale>${xmlEscape(lang)}</SystemLocale>
       <UILanguage>${xmlEscape(lang)}</UILanguage>
+      <UILanguageFallback>en-US</UILanguageFallback>
       <UserLocale>${xmlEscape(lang)}</UserLocale>
     </component>
     <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
@@ -249,7 +260,7 @@ ${peRunSync}${imageInstall}      <UserData>
         <AcceptEula>${u.skipEula ? 'true' : 'false'}</AcceptEula>
         <ProductKey>
           <Key>${xmlEscape(u.productKey.trim())}</Key>
-          <WillShowUI>Never</WillShowUI>
+          <WillShowUI>${u.productKey.trim() ? 'Never' : 'OnError'}</WillShowUI>
         </ProductKey>
       </UserData>
     </component>
@@ -257,7 +268,7 @@ ${peRunSync}${imageInstall}      <UserData>
 
   <settings pass="specialize">
     <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-      <ComputerName>${xmlEscape(u.computerName.trim() || '*')}</ComputerName>
+      <ComputerName>${xmlEscape(finalComputerName)}</ComputerName>
       <TimeZone>${xmlEscape(tz)}</TimeZone>
     </component>
 ${specBlock}  </settings>
@@ -267,6 +278,7 @@ ${specBlock}  </settings>
       <InputLocale>${xmlEscape(kbd)}</InputLocale>
       <SystemLocale>${xmlEscape(lang)}</SystemLocale>
       <UILanguage>${xmlEscape(lang)}</UILanguage>
+      <UILanguageFallback>en-US</UILanguageFallback>
       <UserLocale>${xmlEscape(lang)}</UserLocale>
     </component>
     <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">

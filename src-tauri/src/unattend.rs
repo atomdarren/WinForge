@@ -104,7 +104,7 @@ pub fn generate_autounattend_xml(cfg: &ProjectConfig) -> String {
     };
 
     let product_key_block = if u.product_key.trim().is_empty() {
-        "        <ProductKey>\n          <Key></Key>\n          <WillShowUI>Never</WillShowUI>\n        </ProductKey>".to_string()
+        "        <ProductKey>\n          <Key></Key>\n          <WillShowUI>OnError</WillShowUI>\n        </ProductKey>".to_string()
     } else {
         format!(
             "        <ProductKey>\n          <Key>{}</Key>\n          <WillShowUI>Never</WillShowUI>\n        </ProductKey>",
@@ -112,22 +112,21 @@ pub fn generate_autounattend_xml(cfg: &ProjectConfig) -> String {
         )
     };
 
+    // WinForge always exports the selected edition into a single-index install.wim / install.esd (Index 1).
     let image_install_block = if u.auto_select_edition {
-        format!(
-            r#"      <ImageInstall>
+        r#"      <ImageInstall>
         <OSImage>
           <InstallFrom>
             <MetaData wcm:action="add">
               <Key>/IMAGE/INDEX</Key>
-              <Value>{}</Value>
+              <Value>1</Value>
             </MetaData>
           </InstallFrom>
           <WillShowUI>OnError</WillShowUI>
         </OSImage>
       </ImageInstall>
-"#,
-            cfg.source.selected_index.max(1)
-        )
+"#
+        .to_string()
     } else {
         String::new()
     };
@@ -180,11 +179,7 @@ pub fn generate_autounattend_xml(cfg: &ProjectConfig) -> String {
         )
     };
 
-    let computer_name = if u.computer_name.trim().is_empty() {
-        "*".to_string()
-    } else {
-        xml_escape(u.computer_name.trim())
-    };
+    let computer_name = xml_escape(&sanitize_computer_name(&u.computer_name));
 
     let user_accounts_block = if u.create_local_user && !u.username.trim().is_empty() {
         let uname = xml_escape(u.username.trim());
@@ -252,6 +247,7 @@ pub fn generate_autounattend_xml(cfg: &ProjectConfig) -> String {
       <InputLocale>{kbd}</InputLocale>
       <SystemLocale>{lang}</SystemLocale>
       <UILanguage>{lang}</UILanguage>
+      <UILanguageFallback>en-US</UILanguageFallback>
       <UserLocale>{lang}</UserLocale>
     </component>
     <component name="Microsoft-Windows-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
@@ -274,6 +270,7 @@ pub fn generate_autounattend_xml(cfg: &ProjectConfig) -> String {
       <InputLocale>{kbd}</InputLocale>
       <SystemLocale>{lang}</SystemLocale>
       <UILanguage>{lang}</UILanguage>
+      <UILanguageFallback>en-US</UILanguageFallback>
       <UserLocale>{lang}</UserLocale>
     </component>
     <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
@@ -309,6 +306,28 @@ pub fn generate_autounattend_xml(cfg: &ProjectConfig) -> String {
     )
 }
 
+/// Sanitizes a Windows NetBIOS computer name for `autounattend.xml`.
+/// Windows `Microsoft-Windows-Shell-Setup` ONLY allows a lone `*` wildcard (never `CORP-*`),
+/// or a 1-15 character ASCII alphanumeric/hyphen name that is not all digits.
+pub fn sanitize_computer_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('*') {
+        return "*".to_string();
+    }
+    let cleaned: String = trimmed
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(15)
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string();
+    if cleaned.is_empty() || cleaned.chars().all(|c| c.is_ascii_digit()) {
+        "*".to_string()
+    } else {
+        cleaned
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,11 +339,24 @@ mod tests {
         cfg.unattend.bypass_tpm = true;
         cfg.unattend.bypass_nro = true;
         cfg.unattend.username = "Admin&User".into();
+        cfg.unattend.computer_name = "CORP-*".into();
+        cfg.source.selected_index = 6;
         let xml = generate_autounattend_xml(&cfg);
         assert!(xml.contains("BypassTPMCheck"));
         assert!(xml.contains("BypassNRO"));
         assert!(xml.contains("Admin&amp;User"));
+        assert!(xml.contains("<ComputerName>*</ComputerName>"));
+        assert!(xml.contains("<Value>1</Value>"));
         assert!(xml.contains("<ProtectYourPC>3</ProtectYourPC>"));
         assert!(xml.contains("FirstLogon.ps1"));
+    }
+
+    #[test]
+    fn sanitizes_computer_names_safely() {
+        assert_eq!(sanitize_computer_name("CORP-*"), "*");
+        assert_eq!(sanitize_computer_name("*"), "*");
+        assert_eq!(sanitize_computer_name("CORP-WIN11"), "CORP-WIN11");
+        assert_eq!(sanitize_computer_name("123456"), "*");
+        assert_eq!(sanitize_computer_name("VERYLONGCOMPUTERNAME123"), "VERYLONGCOMPUTE");
     }
 }
