@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "WinForge",
-  "version": "0.2.8",
+  "version": "0.3.0",
   "identifier": "com.winforge.isocreator",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "WinForge — Custom Windows ISO & WIM Creator",
+        "title": "Atom IT — WinForge (Windows ISO & WIM Creator)",
         "width": 1380,
         "height": 880,
         "minWidth": 1080,

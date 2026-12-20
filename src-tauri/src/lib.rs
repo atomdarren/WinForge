@@ -145,6 +145,42 @@ async fn synthesize_speech_wav(text: String) -> Result<String, String> {
     voice::synthesize_speech_wav(text).await
 }
 
+#[tauri::command]
+fn restart_as_admin(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("Failed resolving executable path: {}", e))?;
+
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "Start-Process -FilePath $env:WINFORGE_EXE -Verb RunAs",
+            ])
+            .env("WINFORGE_EXE", exe.to_string_lossy().to_string())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed launching elevated WinForge: {}", e))?;
+
+        app.exit(0);
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app;
+        Err("Restart as Admin is only available on Windows.".into())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -164,6 +200,7 @@ pub fn run() {
             master_iso_only,
             cancel_build,
             synthesize_speech_wav,
+            restart_as_admin,
         ])
         .run(tauri::generate_context!())
         .expect("error while running WinForge Tauri application");

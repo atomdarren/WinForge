@@ -262,6 +262,14 @@ export async function synthesizeSpeechWav(text: string): Promise<string | null> 
   }
 }
 
+export async function restartAsAdmin(): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error('Restart as Admin runs natively on Windows desktop.');
+  }
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke<void>('restart_as_admin');
+}
+
 export async function cancelNativeBuild(): Promise<boolean> {
   if (isTauriRuntime()) {
     const { invoke } = await import('@tauri-apps/api/core');
