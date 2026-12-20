@@ -479,13 +479,14 @@ export function generateArtifactsLocal(cfg: ProjectConfig): GeneratedArtifacts {
     `$WorkDir     = '${psEscape(workDir)}'`,
     "$IsoExtract  = Join-Path $WorkDir 'iso'",
     "$MountDir    = Join-Path $WorkDir 'mount'",
+    "$ScratchDir  = Join-Path $WorkDir 'scratch'",
     `$OutputIso   = '${psEscape(outIso)}'`,
     `$VolumeLabel = '${psEscape(volLabel)}'`,
     `$ImageIndex  = ${Math.max(1, cfg.source.selectedIndex)}`,
     '$ScriptRoot  = Split-Path -Parent $MyInvocation.MyCommand.Path',
     '',
     "Write-Host '==> [1/8] Preparing workspace directories' -ForegroundColor Cyan",
-    'New-Item -ItemType Directory -Force -Path $IsoExtract, $MountDir, (Split-Path -Parent $OutputIso) | Out-Null',
+    'New-Item -ItemType Directory -Force -Path $IsoExtract, $MountDir, $ScratchDir, (Split-Path -Parent $OutputIso) | Out-Null',
     '',
     "Write-Host '==> [2/8] Extracting Windows ISO' -ForegroundColor Cyan",
     '$disk = Mount-DiskImage -ImagePath $SourcePath -PassThru',
@@ -526,8 +527,16 @@ export function generateArtifactsLocal(cfg: ProjectConfig): GeneratedArtifacts {
     bLines.push('    }');
     bLines.push('  }');
   }
+  const hasNewerMsu = cfg.slipstream.updatePackages.some(
+    (p) => !p.toLowerCase().includes('kb5043080')
+  );
   for (const f of cfg.debloat.enableFeatures) {
-    bLines.push(`  & dism.exe "/Image:$MountDir" /Enable-Feature "/FeatureName:${f}" /All /NoRestart`);
+    if (f.toLowerCase() === 'netfx3') {
+      bLines.push("  $SxsDir = Join-Path $IsoExtract 'sources\\sxs'");
+      bLines.push('  if (Test-Path $SxsDir) { & dism.exe "/Image:$MountDir" /Enable-Feature /FeatureName:NetFx3 /All /LimitAccess "/Source:$SxsDir" /NoRestart } else { & dism.exe "/Image:$MountDir" /Enable-Feature /FeatureName:NetFx3 /All /NoRestart }');
+    } else {
+      bLines.push(`  & dism.exe "/Image:$MountDir" /Enable-Feature "/FeatureName:${f}" /All /NoRestart`);
+    }
   }
   for (const f of cfg.debloat.disableFeatures) {
     bLines.push(`  & dism.exe "/Image:$MountDir" /Disable-Feature "/FeatureName:${f}" /Remove /NoRestart`);
@@ -536,7 +545,12 @@ export function generateArtifactsLocal(cfg: ProjectConfig): GeneratedArtifacts {
     bLines.push(`  & dism.exe "/Image:$MountDir" /Add-Driver "/Driver:${d}" /Recurse${cfg.slipstream.forceUnsignedDrivers ? ' /ForceUnsigned' : ''}`);
   }
   for (const u of cfg.slipstream.updatePackages) {
-    bLines.push(`  & dism.exe "/Image:$MountDir" /Add-Package "/PackagePath:${u}"`);
+    if (hasNewerMsu && u.toLowerCase().includes('kb5043080')) {
+      bLines.push(`  Write-Host '  Skipping direct /Add-Package on checkpoint ${psEscape(u)} (auto-discovered by DISM if needed)'`);
+      continue;
+    }
+    bLines.push(`  Unblock-File -Path '${psEscape(u)}' -ErrorAction SilentlyContinue`);
+    bLines.push(`  & dism.exe "/Image:$MountDir" "/ScratchDir:$ScratchDir" /Add-Package "/PackagePath:${u}"`);
   }
   bLines.push('');
   bLines.push("  Write-Host '==> [6/8] Applying offline registry tweaks' -ForegroundColor Cyan");

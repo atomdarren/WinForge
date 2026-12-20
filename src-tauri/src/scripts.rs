@@ -349,13 +349,14 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
         format!("$WorkDir     = '{}'", ps_escape(work_dir)),
         "$IsoExtract  = Join-Path $WorkDir 'iso'".to_string(),
         "$MountDir    = Join-Path $WorkDir 'mount'".to_string(),
+        "$ScratchDir  = Join-Path $WorkDir 'scratch'".to_string(),
         format!("$OutputIso   = '{}'", ps_escape(out_iso)),
         format!("$VolumeLabel = '{}'", ps_escape(vol_label)),
         format!("$ImageIndex  = {}", cfg.source.selected_index.max(1)),
         "$ScriptRoot  = Split-Path -Parent $MyInvocation.MyCommand.Path".to_string(),
         String::new(),
         "Write-Host '==> [1/8] Preparing workspace directories' -ForegroundColor Cyan".to_string(),
-        "New-Item -ItemType Directory -Force -Path $IsoExtract, $MountDir, (Split-Path -Parent $OutputIso) | Out-Null".to_string(),
+        "New-Item -ItemType Directory -Force -Path $IsoExtract, $MountDir, $ScratchDir, (Split-Path -Parent $OutputIso) | Out-Null".to_string(),
         String::new(),
         "Write-Host '==> [2/8] Extracting Windows ISO' -ForegroundColor Cyan".to_string(),
         "$disk = Mount-DiskImage -ImagePath $SourcePath -PassThru".to_string(),
@@ -406,10 +407,19 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
     }
 
     for feat in &cfg.debloat.enable_features {
-        lines.push(format!(
-            "  & dism.exe \"/Image:$MountDir\" /Enable-Feature \"/FeatureName:{}\" /All /NoRestart",
-            feat
-        ));
+        if feat.eq_ignore_ascii_case("NetFx3") {
+            lines.push("  $SxsDir = Join-Path $IsoExtract 'sources\\sxs'".into());
+            lines.push("  if (Test-Path $SxsDir) {".into());
+            lines.push("    & dism.exe \"/Image:$MountDir\" /Enable-Feature /FeatureName:NetFx3 /All /LimitAccess \"/Source:$SxsDir\" /NoRestart".into());
+            lines.push("  } else {".into());
+            lines.push("    & dism.exe \"/Image:$MountDir\" /Enable-Feature /FeatureName:NetFx3 /All /NoRestart".into());
+            lines.push("  }".into());
+        } else {
+            lines.push(format!(
+                "  & dism.exe \"/Image:$MountDir\" /Enable-Feature \"/FeatureName:{}\" /All /NoRestart",
+                feat
+            ));
+        }
         lines.push(format!(
             "  if ($LASTEXITCODE -ne 0) {{ Write-Warning \"Enable-Feature {} returned exit code $LASTEXITCODE\" }}",
             feat
@@ -438,15 +448,40 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
         ));
     }
 
+    // Per Microsoft's checkpoint cumulative update servicing rules: if kb5043080 is queued alongside
+    // a newer monthly cumulative MSU in the same list, skip calling /Add-Package directly on kb5043080
+    // (DISM discovers it automatically from the folder if needed, and skips it on 25H2/26H2 images).
+    let has_newer_msu = cfg
+        .slipstream
+        .update_packages
+        .iter()
+        .any(|p| !p.to_ascii_lowercase().contains("kb5043080"));
+
     for pkg in &cfg.slipstream.update_packages {
+        if has_newer_msu && pkg.to_ascii_lowercase().contains("kb5043080") {
+            lines.push(format!(
+                "  Write-Host '  Skipping direct /Add-Package on checkpoint {} (auto-discovered by DISM if needed)'",
+                ps_escape(pkg)
+            ));
+            continue;
+        }
+        let esc_pkg = ps_escape(pkg);
+        lines.push(format!("  Unblock-File -Path '{}' -ErrorAction SilentlyContinue", esc_pkg));
         lines.push(format!(
-            "  & dism.exe \"/Image:$MountDir\" /Add-Package \"/PackagePath:{}\"",
+            "  & dism.exe \"/Image:$MountDir\" \"/ScratchDir:$ScratchDir\" /Add-Package \"/PackagePath:{}\"",
             pkg
         ));
+        lines.push("  if ($LASTEXITCODE -ne 0) {".into());
         lines.push(format!(
-            "  if ($LASTEXITCODE -ne 0) {{ throw \"DISM /Add-Package failed for {} (exit $LASTEXITCODE)\" }}",
-            ps_escape(pkg)
+            "    Write-Warning \"Direct MSU /Add-Package returned exit $LASTEXITCODE for {}; retrying via clean TEMP + Add-WindowsPackage...\"",
+            esc_pkg
         ));
+        lines.push("    $env:TEMP = $ScratchDir; $env:TMP = $ScratchDir".into());
+        lines.push(format!(
+            "    Add-WindowsPackage -Path $MountDir -PackagePath '{}' -ScratchDirectory $ScratchDir -ErrorAction Stop | Out-Null",
+            esc_pkg
+        ));
+        lines.push("  }".into());
     }
 
     lines.push(String::new());

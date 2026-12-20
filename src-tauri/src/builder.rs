@@ -63,10 +63,39 @@ async fn run_streaming_cmd(
     let out_task = tokio::spawn(async move {
         if let Some(stream) = stdout {
             let mut reader = BufReader::new(stream).lines();
+            let mut last_bucket: i32 = -1;
             while let Ok(Some(line)) = reader.next_line().await {
-                if !line.trim().is_empty() {
-                    emit_log(&app_out, "info", line);
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
                 }
+                // Collapse noisy DISM progress bar frames (`[==== 23.0% ====]`) to 20% intervals
+                if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.contains('%') {
+                    let pct_num: Option<f32> = trimmed
+                        .split('%')
+                        .next()
+                        .and_then(|lhs| {
+                            let digits: String = lhs
+                                .chars()
+                                .rev()
+                                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                                .collect::<String>()
+                                .chars()
+                                .rev()
+                                .collect();
+                            digits.parse::<f32>().ok()
+                        });
+                    if let Some(p) = pct_num {
+                        let bucket = (p / 20.0).floor() as i32;
+                        if bucket == last_bucket && p < 99.9 {
+                            continue;
+                        }
+                        last_bucket = bucket;
+                    }
+                } else {
+                    last_bucket = -1;
+                }
+                emit_log(&app_out, "info", trimmed);
             }
         }
     });

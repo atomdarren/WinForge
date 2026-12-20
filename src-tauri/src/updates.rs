@@ -237,13 +237,31 @@ pub async fn download_catalog_update(
         );
     }
 
-    let out_dir = PathBuf::from(&dest_dir);
+    // Put this update's files in a dedicated clean subfolder per Microsoft's checkpoint MSU guidance:
+    // "Copy the .msu files of the latest cumulative update (the target) and all prior checkpoint
+    // cumulative updates to a local folder. Ensure that there are no other .msu files present.
+    // Run DISM /Add-Package with the latest .msu file as the sole target."
+    let kb_re = Regex::new(r"(?i)(kb\d{6,8})").unwrap();
+    let folder_tag = urls
+        .iter()
+        .rev()
+        .find_map(|u| {
+            let lower = u.to_ascii_lowercase();
+            if lower.contains("kb5043080") && urls.len() > 1 {
+                None
+            } else {
+                kb_re.captures(u).map(|c| c[1].to_ascii_uppercase())
+            }
+        })
+        .unwrap_or_else(|| update_id.chars().take(8).collect());
+
+    let out_dir = PathBuf::from(&dest_dir).join(&folder_tag);
     tokio::fs::create_dir_all(&out_dir)
         .await
-        .map_err(|e| format!("Could not create updates folder '{}': {}", dest_dir, e))?;
+        .map_err(|e| format!("Could not create updates folder '{}': {}", out_dir.display(), e))?;
 
     let total_files = urls.len();
-    let mut downloaded_files = Vec::new();
+    let mut all_downloaded = Vec::new();
 
     for (idx, url) in urls.iter().enumerate() {
         let raw_name = url.rsplit('/').next().unwrap_or("update.msu");
@@ -305,14 +323,35 @@ pub async fn download_catalog_update(
         }
 
         file.flush().await.map_err(|e| e.to_string())?;
-        downloaded_files.push(target_path.display().to_string());
+        all_downloaded.push(target_path.display().to_string());
     }
+
+    // When Microsoft bundles a prior checkpoint MSU (e.g. kb5043080) alongside the target monthly LCU,
+    // keep the checkpoint file in the same folder on disk but pass ONLY the target MSU to DISM /Add-Package.
+    let target_files: Vec<String> = if all_downloaded.len() > 1 {
+        let non_checkpoint: Vec<String> = all_downloaded
+            .iter()
+            .filter(|p| !p.to_ascii_lowercase().contains("kb5043080"))
+            .cloned()
+            .collect();
+        if non_checkpoint.is_empty() {
+            all_downloaded.clone()
+        } else {
+            non_checkpoint
+        }
+    } else {
+        all_downloaded.clone()
+    };
 
     let _ = app.emit(
         "update://progress",
         UpdateDownloadProgress {
             update_id: update_id.clone(),
-            file_name: format!("Downloaded {} package(s)", downloaded_files.len()),
+            file_name: format!(
+                "Downloaded {} file(s) to {} (queued target MSU)",
+                all_downloaded.len(),
+                folder_tag
+            ),
             file_index: total_files,
             total_files,
             downloaded_bytes: 0,
@@ -324,7 +363,7 @@ pub async fn download_catalog_update(
 
     Ok(UpdateDownloadResult {
         update_id,
-        downloaded_files,
+        downloaded_files: target_files,
     })
 }
 
