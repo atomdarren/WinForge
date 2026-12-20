@@ -195,7 +195,7 @@ export function BuildView({
       },
     ];
 
-    const stepDelayMs = voiceEnabled ? 3400 : 420;
+    const stepDelayMs = voiceEnabled ? 2500 : 420;
 
     for (let i = 0; i < stages.length; i++) {
       if (simAbortRef.current) {

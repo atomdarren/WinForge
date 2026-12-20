@@ -43,26 +43,25 @@ function getAudioContext(): AudioContext | null {
   return sharedAudioCtx;
 }
 
-/** Synthesizes a shimmering cavernous cathedral/Nexus stereo reverb impulse response. */
-function getCathedralImpulse(ctx: AudioContext): AudioBuffer {
+/** Synthesizes a bright, crisp Protoss Temple hall impulse response (1.35s, tight & crystalline). */
+function getTempleImpulse(ctx: AudioContext): AudioBuffer {
   if (sharedReverbBuffer && sharedReverbBuffer.sampleRate === ctx.sampleRate) {
     return sharedReverbBuffer;
   }
-  const durationSec = 2.3;
+  const durationSec = 1.35;
   const length = Math.floor(ctx.sampleRate * durationSec);
   const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
   for (let ch = 0; ch < 2; ch++) {
     const data = impulse.getChannelData(ch);
-    // Deterministic subtle stereo decorrelation + golden exponential decay
     let seed = ch === 0 ? 0x13579bdf : 0x2468ace1;
     for (let i = 0; i < length; i++) {
       seed = (seed * 1664525 + 1013904223) >>> 0;
       const white = (seed / 0xffffffff) * 2 - 1;
       const t = i / length;
-      const env = Math.pow(1 - t, 2.75);
-      // Slight early reflections shimmer for Protoss crystalline hall feel
-      const shimmer = 1 + 0.16 * Math.sin(i * 0.0021 + ch * 1.4);
-      data[i] = white * env * shimmer * 0.65;
+      const env = Math.pow(1 - t, 3.0);
+      // Crystalline high-templar early reflection shimmer
+      const shimmer = 1 + 0.22 * Math.sin(i * 0.0042 + ch * 1.5);
+      data[i] = white * env * shimmer * 0.62;
     }
   }
   sharedReverbBuffer = impulse;
@@ -94,7 +93,7 @@ function playKhalaTone(
   startOffsetSec: number,
   durationSec: number,
   type: OscillatorType = 'sine',
-  peakGain = 0.075
+  peakGain = 0.07
 ) {
   const now = ctx.currentTime + startOffsetSec;
   const osc = ctx.createOscillator();
@@ -103,25 +102,25 @@ function playKhalaTone(
   osc.frequency.setValueAtTime(freq, now);
 
   gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.exponentialRampToValueAtTime(peakGain, now + 0.035);
+  gain.gain.exponentialRampToValueAtTime(peakGain, now + 0.02);
   gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
 
   osc.connect(gain);
   gain.connect(dest);
   osc.start(now);
-  osc.stop(now + durationSec + 0.03);
+  osc.stop(now + durationSec + 0.02);
 }
 
-/** Plays a Protoss Khala / Pylon warp-in crystalline cathedral chime using Web Audio API. */
+/** Plays a snappy StarCraft 2 High Templar / Karass psionic shimmer chime. */
 export function playProtossChime(kind: ChimeKind): void {
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
 
     const reverb = ctx.createConvolver();
-    reverb.buffer = getCathedralImpulse(ctx);
+    reverb.buffer = getTempleImpulse(ctx);
     const wetGain = ctx.createGain();
-    wetGain.gain.value = 0.55;
+    wetGain.gain.value = 0.48;
     const dryGain = ctx.createGain();
     dryGain.gain.value = 0.72;
 
@@ -133,30 +132,22 @@ export function playProtossChime(kind: ChimeKind): void {
     wetGain.connect(ctx.destination);
 
     if (kind === 'init') {
-      // Iconic Protoss Nexus / Warp-In resonant fifth + crystalline shimmer
-      playKhalaTone(ctx, bus, 130.81, 0.0, 0.75, 'triangle', 0.07); // C3 drone
-      playKhalaTone(ctx, bus, 196.0, 0.04, 0.7, 'sine', 0.06); // G3
-      playKhalaTone(ctx, bus, 392.0, 0.1, 0.45, 'sine', 0.055); // G4
-      playKhalaTone(ctx, bus, 587.33, 0.18, 0.55, 'triangle', 0.045); // D5
+      playKhalaTone(ctx, bus, 220.0, 0.0, 0.34, 'triangle', 0.06);
+      playKhalaTone(ctx, bus, 440.0, 0.03, 0.32, 'sine', 0.055);
+      playKhalaTone(ctx, bus, 659.25, 0.07, 0.38, 'triangle', 0.045);
     } else if (kind === 'step') {
-      // Protoss Pylon / Khala psionic chime (golden harmonic fifth swell)
-      playKhalaTone(ctx, bus, 146.83, 0.0, 0.55, 'triangle', 0.065); // D3
-      playKhalaTone(ctx, bus, 293.66, 0.05, 0.42, 'sine', 0.06); // D4
-      playKhalaTone(ctx, bus, 440.0, 0.12, 0.48, 'sine', 0.058); // A4
-      playKhalaTone(ctx, bus, 880.0, 0.16, 0.36, 'triangle', 0.028); // A5 crystalline shimmer
+      playKhalaTone(ctx, bus, 293.66, 0.0, 0.28, 'sine', 0.058);
+      playKhalaTone(ctx, bus, 440.0, 0.04, 0.32, 'sine', 0.055);
+      playKhalaTone(ctx, bus, 880.0, 0.07, 0.26, 'triangle', 0.03);
     } else if (kind === 'complete') {
-      // Golden Armada triumphant chord (D2 + A2 + D4 + F#4 + A4 + D5)
-      playKhalaTone(ctx, bus, 73.42, 0.0, 1.1, 'triangle', 0.075);
-      playKhalaTone(ctx, bus, 146.83, 0.04, 1.0, 'sine', 0.065);
-      playKhalaTone(ctx, bus, 293.66, 0.1, 0.85, 'sine', 0.06);
-      playKhalaTone(ctx, bus, 369.99, 0.18, 0.8, 'sine', 0.055);
-      playKhalaTone(ctx, bus, 440.0, 0.25, 0.9, 'sine', 0.06);
-      playKhalaTone(ctx, bus, 587.33, 0.32, 1.0, 'triangle', 0.05);
+      playKhalaTone(ctx, bus, 146.83, 0.0, 0.75, 'triangle', 0.068);
+      playKhalaTone(ctx, bus, 293.66, 0.03, 0.65, 'sine', 0.06);
+      playKhalaTone(ctx, bus, 369.99, 0.09, 0.65, 'sine', 0.055);
+      playKhalaTone(ctx, bus, 440.0, 0.14, 0.7, 'sine', 0.058);
+      playKhalaTone(ctx, bus, 587.33, 0.19, 0.75, 'triangle', 0.05);
     } else {
-      // Dark Templar / Pylon depleted ominous low-fifth pulse
-      playKhalaTone(ctx, bus, 146.83, 0.0, 0.38, 'sawtooth', 0.045);
-      playKhalaTone(ctx, bus, 110.0, 0.18, 0.55, 'triangle', 0.065);
-      playKhalaTone(ctx, bus, 73.42, 0.22, 0.65, 'sine', 0.065);
+      playKhalaTone(ctx, bus, 185.0, 0.0, 0.28, 'sawtooth', 0.04);
+      playKhalaTone(ctx, bus, 138.59, 0.12, 0.42, 'triangle', 0.06);
     }
   } catch {
     // Audio playback optional if host audio device is unavailable
@@ -173,21 +164,19 @@ function base64ToArrayBuffer(b64: string): ArrayBuffer {
 }
 
 /**
- * Generates Blizzard's classic StarCraft Protoss "telepathic reverse-reverb pre-echo"
- * by reversing the speech audio, applying a short hall decay offline, and flipping it back!
+ * Generates a tight, crisp StarCraft 2 High Templar (Karass) telepathic reverse-reverb pre-echo
+ * so words shimmer into existence without dragging the pacing.
  */
 async function buildReversePreEcho(
   ctx: AudioContext,
-  dryBuffer: AudioBuffer,
-  playbackRate: number
+  dryBuffer: AudioBuffer
 ): Promise<AudioBuffer | null> {
   try {
-    const padSec = 0.55;
+    const padSec = 0.28;
     const rate = dryBuffer.sampleRate;
     const padSamples = Math.floor(padSec * rate);
     const totalLen = dryBuffer.length + padSamples;
 
-    // 1. Time-reverse dry mono mix into a buffer with trailing room for decay
     const revInput = ctx.createBuffer(1, totalLen, rate);
     const dst = revInput.getChannelData(0);
     const src = dryBuffer.getChannelData(0);
@@ -195,26 +184,25 @@ async function buildReversePreEcho(
       dst[i] = src[src.length - 1 - i];
     }
 
-    // 2. Render through a short dark hall reverb offline
     const offline = new OfflineAudioContext(1, totalLen, rate);
     const srcNode = offline.createBufferSource();
     srcNode.buffer = revInput;
 
-    const shortIrLen = Math.floor(0.42 * rate);
+    const shortIrLen = Math.floor(0.24 * rate);
     const shortIr = offline.createBuffer(1, shortIrLen, rate);
     const irData = shortIr.getChannelData(0);
     let seed = 0x51a7c4af;
     for (let i = 0; i < shortIrLen; i++) {
       seed = (seed * 1664525 + 1013904223) >>> 0;
-      irData[i] = ((seed / 0xffffffff) * 2 - 1) * Math.pow(1 - i / shortIrLen, 3.1) * 0.5;
+      irData[i] = ((seed / 0xffffffff) * 2 - 1) * Math.pow(1 - i / shortIrLen, 3.2) * 0.55;
     }
 
     const conv = offline.createConvolver();
     conv.buffer = shortIr;
     const bp = offline.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = 950;
-    bp.Q.value = 0.8;
+    bp.frequency.value = 1450;
+    bp.Q.value = 0.9;
 
     srcNode.connect(conv);
     conv.connect(bp);
@@ -223,15 +211,12 @@ async function buildReversePreEcho(
 
     const rendered = await offline.startRendering();
 
-    // 3. Flip rendered tail back forward -> ghostly Protoss pre-echo!
     const preEcho = ctx.createBuffer(1, totalLen, rate);
     const out = preEcho.getChannelData(0);
     const renData = rendered.getChannelData(0);
     for (let i = 0; i < totalLen; i++) {
       out[i] = renData[totalLen - 1 - i];
     }
-    // Keep reference to playbackRate in case caller adjusts duration
-    void playbackRate;
     return preEcho;
   } catch {
     return null;
@@ -239,131 +224,167 @@ async function buildReversePreEcho(
 }
 
 /**
- * Plays a decoded PCM WAV speech buffer through the full StarCraft Protoss Psionic DSP rack:
- * - Telepathic reverse-reverb pre-echo
- * - Deep authoritative baritone pitch shift (0.87x) + warm EQ
- * - Sub-harmonic Khala phantom voice layer (0.82x, lowpassed)
- * - Stereo ping-pong psionic echo + cavernous Cathedral ConvolverNode reverb
+ * Processes PCM WAV speech through the StarCraft 2 Karass (High Templar) Psionic DSP rack:
+ * - Crisp speaking pace (TTS Rate +2 paired with 0.94x pitch -> brisk, articulate, zero drag)
+ * - Signature SC2 metallic stereo flanger / comb-chorus (14ms/21ms modulated LFO)
+ * - Tight telepathic reverse-reverb pre-echo (0.28s)
+ * - Tight Khala harmonic doubling (0.90x stereo layer, clean midrange)
+ * - Bright crystalline Temple hall reverb (1.35s) + dynamics compressor
  */
-async function playThroughProtossDsp(
+async function playThroughKarassDsp(
   ctx: AudioContext,
   wavBytes: ArrayBuffer,
   seq: number
 ): Promise<boolean> {
   try {
-    // decodeAudioData detaches the ArrayBuffer, so slice a fresh copy
     const decoded = await ctx.decodeAudioData(wavBytes.slice(0));
     if (seq !== speechRequestSeq) return true;
 
-    const mainRate = 0.87;
-    const subRate = 0.82;
-    const preEchoBuffer = await buildReversePreEcho(ctx, decoded, mainRate);
+    const mainRate = 0.94;
+    const harmonyRate = 0.9;
+    const preEchoBuffer = await buildReversePreEcho(ctx, decoded);
     if (seq !== speechRequestSeq) return true;
 
-    const now = ctx.currentTime + 0.16;
+    const now = ctx.currentTime + 0.06;
 
-    // Master dynamics compressor so layered Protoss harmonics stay punchy and clean
     const masterComp = ctx.createDynamicsCompressor();
-    masterComp.threshold.value = -14;
-    masterComp.knee.value = 18;
+    masterComp.threshold.value = -13;
+    masterComp.knee.value = 16;
     masterComp.ratio.value = 4;
-    masterComp.attack.value = 0.005;
-    masterComp.release.value = 0.18;
+    masterComp.attack.value = 0.004;
+    masterComp.release.value = 0.14;
     masterComp.connect(ctx.destination);
 
-    // Shared Cathedral Reverb bus
+    // Bright crystalline Protoss Temple reverb
     const reverb = ctx.createConvolver();
-    reverb.buffer = getCathedralImpulse(ctx);
+    reverb.buffer = getTempleImpulse(ctx);
+    const reverbFilter = ctx.createBiquadFilter();
+    reverbFilter.type = 'highpass';
+    reverbFilter.frequency.value = 260;
     const reverbGain = ctx.createGain();
-    reverbGain.gain.value = 0.44;
-    reverb.connect(reverbGain);
+    reverbGain.gain.value = 0.36;
+    reverb.connect(reverbFilter);
+    reverbFilter.connect(reverbGain);
     reverbGain.connect(masterComp);
 
-    // Stereo Psionic Ping-Pong Delay bus
-    const delayL = ctx.createDelay(0.5);
-    delayL.delayTime.value = 0.115;
-    const delayR = ctx.createDelay(0.5);
-    delayR.delayTime.value = 0.175;
-    const delayFilter = ctx.createBiquadFilter();
-    delayFilter.type = 'bandpass';
-    delayFilter.frequency.value = 1250;
-    delayFilter.Q.value = 0.7;
-    const fbGain = ctx.createGain();
-    fbGain.gain.value = 0.24;
-    const delayWet = ctx.createGain();
-    delayWet.gain.value = 0.28;
+    // Signature StarCraft 2 Protoss metallic psionic chorus/flanger (Karass / Tassadar shimmer!)
+    const flangeL = ctx.createDelay(0.1);
+    flangeL.delayTime.value = 0.014;
+    const flangeR = ctx.createDelay(0.1);
+    flangeR.delayTime.value = 0.021;
+
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 0.55;
+    const lfoDepthL = ctx.createGain();
+    lfoDepthL.gain.value = 0.0022;
+    const lfoDepthR = ctx.createGain();
+    lfoDepthR.gain.value = -0.0022;
+    lfo.connect(lfoDepthL);
+    lfo.connect(lfoDepthR);
+    lfoDepthL.connect(flangeL.delayTime);
+    lfoDepthR.connect(flangeR.delayTime);
+
+    const flangeFb = ctx.createGain();
+    flangeFb.gain.value = 0.34;
+    const flangeBp = ctx.createBiquadFilter();
+    flangeBp.type = 'bandpass';
+    flangeBp.frequency.value = 1750;
+    flangeBp.Q.value = 0.65;
+    const flangeWet = ctx.createGain();
+    flangeWet.gain.value = 0.42;
 
     const merger = ctx.createChannelMerger(2);
-    delayFilter.connect(delayL);
-    delayFilter.connect(delayR);
-    delayL.connect(merger, 0, 0);
-    delayR.connect(merger, 0, 1);
-    delayR.connect(fbGain);
-    fbGain.connect(delayFilter);
-    merger.connect(delayWet);
-    delayWet.connect(masterComp);
+    flangeBp.connect(flangeL);
+    flangeBp.connect(flangeR);
+    flangeL.connect(merger, 0, 0);
+    flangeR.connect(merger, 0, 1);
+    flangeR.connect(flangeFb);
+    flangeFb.connect(flangeBp);
+    merger.connect(flangeWet);
+    flangeWet.connect(masterComp);
 
-    // Primary Voice EQ: warm resonant chest + crystalline presence
+    // Crisp telepathic echo tap (short, clean)
+    const echoDelay = ctx.createDelay(0.4);
+    echoDelay.delayTime.value = 0.095;
+    const echoHp = ctx.createBiquadFilter();
+    echoHp.type = 'bandpass';
+    echoHp.frequency.value = 1500;
+    echoHp.Q.value = 0.8;
+    const echoGain = ctx.createGain();
+    echoGain.gain.value = 0.22;
+    echoDelay.connect(echoHp);
+    echoHp.connect(echoGain);
+    echoGain.connect(masterComp);
+    echoGain.connect(reverb);
+
+    // Primary Voice EQ: clean chest authority + sharp SC2 crystalline presence
     const lowWarm = ctx.createBiquadFilter();
     lowWarm.type = 'peaking';
-    lowWarm.frequency.value = 210;
+    lowWarm.frequency.value = 230;
     lowWarm.Q.value = 1.1;
-    lowWarm.gain.value = 4.2;
+    lowWarm.gain.value = 3.2;
 
-    const hiPresence = ctx.createBiquadFilter();
-    hiPresence.type = 'peaking';
-    hiPresence.frequency.value = 2700;
-    hiPresence.Q.value = 1.0;
-    hiPresence.gain.value = 3.5;
+    const metallicEdge = ctx.createBiquadFilter();
+    metallicEdge.type = 'peaking';
+    metallicEdge.frequency.value = 2900;
+    metallicEdge.Q.value = 1.1;
+    metallicEdge.gain.value = 4.5;
 
     const dryGain = ctx.createGain();
-    dryGain.gain.value = 0.96;
+    dryGain.gain.value = 0.94;
 
     const mainSrc = ctx.createBufferSource();
     mainSrc.buffer = decoded;
     mainSrc.playbackRate.value = mainRate;
     mainSrc.connect(lowWarm);
-    lowWarm.connect(hiPresence);
-    hiPresence.connect(dryGain);
-    hiPresence.connect(reverb);
-    hiPresence.connect(delayFilter);
+    lowWarm.connect(metallicEdge);
+    metallicEdge.connect(dryGain);
+    metallicEdge.connect(flangeBp);
+    metallicEdge.connect(echoDelay);
+    metallicEdge.connect(reverb);
     dryGain.connect(masterComp);
 
-    // Sub-Harmonic Khala Phantom Voice (iconic Protoss dual-voice Archon/Templar timbre)
-    const subSrc = ctx.createBufferSource();
-    subSrc.buffer = decoded;
-    subSrc.playbackRate.value = subRate;
-    const subLp = ctx.createBiquadFilter();
-    subLp.type = 'lowpass';
-    subLp.frequency.value = 920;
-    const subGain = ctx.createGain();
-    subGain.gain.value = 0.34;
-    subSrc.connect(subLp);
-    subLp.connect(subGain);
-    subGain.connect(masterComp);
-    subGain.connect(reverb);
+    // Tight Khala harmonic double (subtle depth without dragging)
+    const harmSrc = ctx.createBufferSource();
+    harmSrc.buffer = decoded;
+    harmSrc.playbackRate.value = harmonyRate;
+    const harmHp = ctx.createBiquadFilter();
+    harmHp.type = 'highpass';
+    harmHp.frequency.value = 180;
+    const harmLp = ctx.createBiquadFilter();
+    harmLp.type = 'lowpass';
+    harmLp.frequency.value = 2200;
+    const harmGain = ctx.createGain();
+    harmGain.gain.value = 0.28;
+    harmSrc.connect(harmHp);
+    harmHp.connect(harmLp);
+    harmLp.connect(harmGain);
+    harmGain.connect(masterComp);
+    harmGain.connect(reverb);
 
-    const scheduled: AudioScheduledSourceNode[] = [mainSrc, subSrc];
-
-    // Telepathic Reverse-Reverb Pre-Echo (starts slightly ahead so words shimmer into existence)
-    const preOffsetSec = preEchoBuffer ? 0.55 / mainRate : 0;
-    const mainStart = preEchoBuffer ? now + 0.24 : now;
+    const scheduled: AudioScheduledSourceNode[] = [mainSrc, harmSrc, lfo];
+    const mainStart = preEchoBuffer ? now + 0.12 : now;
 
     if (preEchoBuffer) {
       const preSrc = ctx.createBufferSource();
       preSrc.buffer = preEchoBuffer;
       preSrc.playbackRate.value = mainRate;
       const preGain = ctx.createGain();
-      preGain.gain.value = 0.26;
+      preGain.gain.value = 0.25;
       preSrc.connect(preGain);
       preGain.connect(masterComp);
       preGain.connect(reverb);
-      preSrc.start(Math.max(ctx.currentTime + 0.01, mainStart - preOffsetSec + 0.24));
+      const preLead = 0.28 / mainRate;
+      preSrc.start(Math.max(ctx.currentTime + 0.01, mainStart - preLead + 0.14));
       scheduled.push(preSrc);
     }
 
+    lfo.start(now);
+    const clipDuration = decoded.duration / harmonyRate + 1.8;
+    lfo.stop(mainStart + clipDuration);
     mainSrc.start(mainStart);
-    subSrc.start(mainStart + 0.025);
+    harmSrc.start(mainStart + 0.012);
     activeSources = scheduled;
     return true;
   } catch {
@@ -376,7 +397,6 @@ function selectProtossBrowserVoice(): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
 
-  // Prefer deep authoritative male English voices (UK/US) for Protoss Templar presence
   const preferredPatterns = [
     /ryan.*online.*natural/i,
     /george/i,
@@ -405,9 +425,9 @@ function speakBrowserFallback(text: string): void {
     const utterance = new SpeechSynthesisUtterance(text);
     const voice = selectProtossBrowserVoice();
     if (voice) utterance.voice = voice;
-    // Deep, ancient, unhurried Protoss Templar cadence
-    utterance.rate = 0.84;
-    utterance.pitch = 0.52;
+    // Brisk, noble Karass cadence
+    utterance.rate = 1.08;
+    utterance.pitch = 0.72;
     utterance.volume = 1.0;
 
     window.setTimeout(() => {
@@ -416,19 +436,14 @@ function speakBrowserFallback(text: string): void {
       } catch {
         // ignore speech interruption
       }
-    }, 220);
+    }, 100);
   } catch {
     // ignore speech API errors
   }
 }
 
 /**
- * Speaks `text` in a StarCraft Protoss voice:
- * - On Windows desktop (Tauri), synthesizes real WAV speech and processes it through the
- *   Web Audio Protoss Psionic DSP rack (reverse-reverb pre-echo, sub-harmonic phantom layer,
- *   stereo psionic echo, and cathedral reverb).
- * - In browser preview or non-Windows hosts, falls back cleanly to deep male Web Speech +
- *   the Protoss Khala Web Audio chime.
+ * Speaks `text` in a crisp StarCraft 2 High Templar (Karass) Protoss voice.
  */
 export function speakProtoss(text: string, chime: ChimeKind = 'step'): void {
   stopActiveAudio();
@@ -448,7 +463,7 @@ export function speakProtoss(text: string, chime: ChimeKind = 'step'): void {
         }
       }
       if (wavBuf && mySeq === speechRequestSeq) {
-        const ok = await playThroughProtossDsp(ctx, wavBuf, mySeq);
+        const ok = await playThroughKarassDsp(ctx, wavBuf, mySeq);
         if (ok) return;
       }
     }
@@ -459,37 +474,35 @@ export function speakProtoss(text: string, chime: ChimeKind = 'step'): void {
 }
 
 /**
- * Announces each build phase completion in Protoss style with humorous noble endings.
- * Because `stage-N` fires as Phase N begins, entering Phase N (for N >= 2) announces
- * "Phase (N-1) complete, <humorous title>" before naming the next phase!
+ * Announces each build phase completion in crisp Karass / Protoss style with humorous noble endings.
  */
 export function announceBuildProgress(evt: BuildProgressEvent): void {
   if (evt.status === 'completed') {
     speakProtoss(
-      'Phase 8 complete. All phases complete, my lord and master. En Taro Adun! Your custom Windows ISO stands ready for battle. No additional pylons required.',
+      'Phase 8 complete. All phases complete, my lord and master! En Taro Adun — your custom Windows ISO stands ready. I am honored to serve.',
       'complete'
     );
     return;
   }
   if (evt.status === 'failed') {
     speakProtoss(
-      'Alert, my lord and master. The warp conduit has faltered. The mounted image has been safely discarded. Perhaps we must construct additional pylons.',
+      'Forgive my failure, my lord and master. The warp conduit has faltered and the mounted image has been safely discarded.',
       'error'
     );
     return;
   }
   if (evt.status === 'cancelled') {
-    speakProtoss('Warp sequence recalled at your command, my lord and master.', 'error');
+    speakProtoss('As you intend, my lord and master. Build sequence recalled.', 'error');
     return;
   }
 
   const announcements: Record<string, { text: string; chime: ChimeKind }> = {
     'stage-1': {
-      text: 'En Taro Adun. Warp sequence initiated. Entering Phase 1, preparing the sacred workspace, my lord and master.',
+      text: 'I am honored to serve, my lord and master. Entering Phase 1, preparing the sacred workspace.',
       chime: 'init',
     },
     'stage-2': {
-      text: 'Phase 1 complete, my lord and master. Now extracting the base Windows ISO.',
+      text: 'Phase 1 complete, my lord and master. I will oblige — extracting the base Windows ISO.',
       chime: 'step',
     },
     'stage-3': {
@@ -497,7 +510,7 @@ export function announceBuildProgress(evt: BuildProgressEvent): void {
       chime: 'step',
     },
     'stage-4': {
-      text: 'Phase 3 complete, my glorious commander. Mounting the WIM image into the Khala.',
+      text: 'Phase 3 complete, my glorious commander. As you intend — mounting the WIM image into the Khala.',
       chime: 'step',
     },
     'stage-5': {
@@ -505,11 +518,11 @@ export function announceBuildProgress(evt: BuildProgressEvent): void {
       chime: 'step',
     },
     'stage-6': {
-      text: 'Phase 5 complete, your magnificent eminence. Not even Microsoft bloat could withstand us. Patching offline registry hives.',
+      text: 'Phase 5 complete, your magnificent eminence. Bloatware is a stain within the Khala. Patching offline registry hives.',
       chime: 'step',
     },
     'stage-7': {
-      text: 'Phase 6 complete, oh grand overlord of the desktop. Committing and compressing the image. Perhaps fetch a brew, my lord.',
+      text: 'Phase 6 complete, oh grand overlord of the desktop. It is a privilege — committing and compressing the image.',
       chime: 'step',
     },
     'stage-8': {
@@ -517,12 +530,11 @@ export function announceBuildProgress(evt: BuildProgressEvent): void {
       chime: 'step',
     },
     'master-only': {
-      text: 'En Taro Adun. Entering Phase 8, mastering your bootable Windows ISO directly from the warp matrix, my lord and master.',
+      text: 'I am honored to serve, my lord and master. Entering Phase 8, mastering your bootable Windows ISO now.',
       chime: 'init',
     },
-    // Cross-platform Linux/macOS fallback IDs
     validate: {
-      text: 'En Taro Adun. Warp sequence initiated. Entering Phase 1, validating the sacred workspace, my lord and master.',
+      text: 'I am honored to serve, my lord and master. Entering Phase 1, validating the workspace.',
       chime: 'init',
     },
     extract: {
@@ -534,7 +546,7 @@ export function announceBuildProgress(evt: BuildProgressEvent): void {
       chime: 'step',
     },
     inject: {
-      text: 'Phase 3 complete, my glorious commander. Injecting unattended setup and deployment scripts.',
+      text: 'Phase 3 complete, my glorious commander. Injecting unattended setup and scripts.',
       chime: 'step',
     },
     iso: {
@@ -550,9 +562,9 @@ export function announceBuildProgress(evt: BuildProgressEvent): void {
 }
 
 const TEST_LINES = [
-  'En Taro Adun. Protoss voice matrix online. Phase 1 complete, my lord and master.',
-  'My life for Aiur... and for clean Windows installs. Phase 2 complete, oh supreme commander of the realm.',
-  'The Khala is strong within this ISO. All phases ready, your most glorious eminence. No additional pylons required.',
+  'I am honored to serve. Phase 1 complete, my lord and master.',
+  'The Khala illuminates my path, and your Windows install. Phase 2 complete, oh supreme commander.',
+  'Ugh, I wish I could not read your mind. Phase 3 complete, your magnificent eminence.',
 ];
 
 export function testProtossVoice(): void {

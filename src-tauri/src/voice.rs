@@ -26,7 +26,7 @@ $voices = $synth.GetInstalledVoices() | Where-Object { $_.Enabled } | Select-Obj
 $pick = $voices | Where-Object { $_.Gender -eq 'Male' -and $_.Culture.Name -like 'en*' } | Select-Object -First 1
 if (-not $pick) { $pick = $voices | Where-Object { $_.Culture.Name -like 'en*' } | Select-Object -First 1 }
 if ($pick) { $synth.SelectVoice($pick.Name) }
-$synth.Rate = -1
+$synth.Rate = 2
 $synth.Volume = 100
 $ms = New-Object System.IO.MemoryStream
 $synth.SetOutputToWaveStream($ms)
