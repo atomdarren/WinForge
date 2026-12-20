@@ -426,15 +426,20 @@ export function generateArtifactsLocal(cfg: ProjectConfig): GeneratedArtifacts {
     "$ErrorActionPreference = 'Stop'",
     'Write-Host "[WinForge] Loading offline registry hives from $MountDir..."',
     '',
-    'reg load HKLM\\WIM_SOFTWARE "$MountDir\\Windows\\System32\\config\\SOFTWARE" | Out-Null',
-    'reg load HKLM\\WIM_SYSTEM   "$MountDir\\Windows\\System32\\config\\SYSTEM" | Out-Null',
-    'reg load HKLM\\WIM_DEFAULT  "$MountDir\\Users\\Default\\NTUSER.DAT" | Out-Null',
+    'function Invoke-Reg([string]$CmdLine) {',
+    "  $p = Start-Process -FilePath 'reg.exe' -ArgumentList $CmdLine -NoNewWindow -Wait -PassThru",
+    '  if ($p.ExitCode -ne 0) { throw "reg.exe failed (exit $($p.ExitCode)): $CmdLine" }',
+    '}',
+    '',
+    'Invoke-Reg "load HKLM\\WIM_SOFTWARE `"$MountDir\\Windows\\System32\\config\\SOFTWARE`""',
+    'Invoke-Reg "load HKLM\\WIM_SYSTEM `"$MountDir\\Windows\\System32\\config\\SYSTEM`""',
+    'Invoke-Reg "load HKLM\\WIM_DEFAULT `"$MountDir\\Users\\Default\\NTUSER.DAT`""',
     '',
     'try {',
   ];
   if (cfg.debloat.removeOnedrive) {
-    regLines.push('  # Remove OneDriveSetup from Default User Run key');
-    regLines.push('  reg delete "HKLM\\WIM_DEFAULT\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v OneDriveSetup /f 2>$null | Out-Null');
+    regLines.push('  # Remove OneDriveSetup from Default User Run key (ignore if already absent)');
+    regLines.push("  Start-Process -FilePath 'reg.exe' -ArgumentList 'delete \"HKLM\\WIM_DEFAULT\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\" /v OneDriveSetup /f' -NoNewWindow -Wait | Out-Null");
   }
   for (const tid of cfg.tweaks.enabledTweaks) {
     const ops = TWEAK_REG_OPS[tid];
@@ -443,18 +448,18 @@ export function generateArtifactsLocal(cfg: ProjectConfig): GeneratedArtifacts {
     for (const op of ops) {
       const fullKey = `HKLM\\WIM_${op.hive}\\${op.key}`;
       if (!op.name) {
-        regLines.push(`  reg add "${fullKey}" /ve /t ${op.regType} /d "${op.value}" /f | Out-Null`);
+        regLines.push(`  Invoke-Reg 'add "${fullKey}" /ve /t ${op.regType} /d "${op.value}" /f'`);
       } else {
-        regLines.push(`  reg add "${fullKey}" /v "${op.name}" /t ${op.regType} /d "${op.value}" /f | Out-Null`);
+        regLines.push(`  Invoke-Reg 'add "${fullKey}" /v "${op.name}" /t ${op.regType} /d "${op.value}" /f'`);
       }
     }
   }
   regLines.push('} finally {');
   regLines.push('  [GC]::Collect()');
-  regLines.push('  Start-Sleep -Seconds 1');
-  regLines.push('  reg unload HKLM\\WIM_DEFAULT  | Out-Null');
-  regLines.push('  reg unload HKLM\\WIM_SYSTEM   | Out-Null');
-  regLines.push('  reg unload HKLM\\WIM_SOFTWARE | Out-Null');
+  regLines.push('  Start-Sleep -Seconds 2');
+  regLines.push("  Start-Process -FilePath 'reg.exe' -ArgumentList 'unload HKLM\\WIM_DEFAULT'  -NoNewWindow -Wait | Out-Null");
+  regLines.push("  Start-Process -FilePath 'reg.exe' -ArgumentList 'unload HKLM\\WIM_SYSTEM'   -NoNewWindow -Wait | Out-Null");
+  regLines.push("  Start-Process -FilePath 'reg.exe' -ArgumentList 'unload HKLM\\WIM_SOFTWARE' -NoNewWindow -Wait | Out-Null");
   regLines.push("  Write-Host '[WinForge] Offline registry hives unloaded cleanly.'");
   regLines.push('}');
 
@@ -485,23 +490,29 @@ export function generateArtifactsLocal(cfg: ProjectConfig): GeneratedArtifacts {
     "Write-Host '==> [2/8] Extracting Windows ISO' -ForegroundColor Cyan",
     '$disk = Mount-DiskImage -ImagePath $SourcePath -PassThru',
     'try {',
-    "  $drive = ($disk | Get-Volume).DriveLetter + ':\\'",
+    '  $dl = ($disk | Get-Volume | Select-Object -First 1).DriveLetter',
+    '  if (-not $dl) { Start-Sleep -Milliseconds 500; $dl = ($disk | Get-Volume | Select-Object -First 1).DriveLetter }',
+    "  $drive = $dl + ':\\'",
     '  robocopy $drive $IsoExtract /E /R:1 /W:1 /NFL /NDL | Out-Null',
+    '  if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }',
     '} finally {',
     '  Dismount-DiskImage -ImagePath $SourcePath | Out-Null',
     '}',
-    'Get-ChildItem -Path $IsoExtract -Recurse | ForEach-Object { $_.IsReadOnly = $false }',
+    'Get-ChildItem -Path $IsoExtract -Recurse -File -Force | ForEach-Object { $_.IsReadOnly = $false }',
     '',
     "Write-Host '==> [3/8] Exporting selected edition index (and converting ESD -> WIM if needed)' -ForegroundColor Cyan",
     "$SrcWim = Join-Path $IsoExtract 'sources\\install.wim'",
     "$SrcEsd = Join-Path $IsoExtract 'sources\\install.esd'",
     '$ActiveSource = if (Test-Path $SrcWim) { $SrcWim } else { $SrcEsd }',
     "$WorkWim = Join-Path $WorkDir 'install_work.wim'",
-    'dism.exe /Export-Image /SourceImageFile:"$ActiveSource" /SourceIndex:$ImageIndex /DestinationImageFile:"$WorkWim" /Compress:max /CheckIntegrity',
+    'Remove-Item -Force -ErrorAction SilentlyContinue $WorkWim',
+    '& dism.exe /Export-Image "/SourceImageFile:$ActiveSource" "/SourceIndex:$ImageIndex" "/DestinationImageFile:$WorkWim" /Compress:max /CheckIntegrity',
+    'if ($LASTEXITCODE -ne 0) { throw "DISM /Export-Image failed with exit code $LASTEXITCODE" }',
     'Remove-Item -Force -ErrorAction SilentlyContinue $SrcWim, $SrcEsd',
     '',
     "Write-Host '==> [4/8] Mounting WIM image via DISM' -ForegroundColor Cyan",
-    'dism.exe /Mount-Wim /WimFile:"$WorkWim" /Index:1 /MountDir:"$MountDir"',
+    '& dism.exe /Mount-Wim "/WimFile:$WorkWim" /Index:1 "/MountDir:$MountDir"',
+    'if ($LASTEXITCODE -ne 0) { throw "DISM /Mount-Wim failed with exit code $LASTEXITCODE" }',
     '',
     'try {',
     "  Write-Host '==> [5/8] Applying debloat, features, drivers, and monthly updates' -ForegroundColor Cyan",
@@ -516,36 +527,40 @@ export function generateArtifactsLocal(cfg: ProjectConfig): GeneratedArtifacts {
     bLines.push('  }');
   }
   for (const f of cfg.debloat.enableFeatures) {
-    bLines.push(`  dism.exe /Image:"$MountDir" /Enable-Feature /FeatureName:"${f}" /All /NoRestart`);
+    bLines.push(`  & dism.exe "/Image:$MountDir" /Enable-Feature "/FeatureName:${f}" /All /NoRestart`);
   }
   for (const f of cfg.debloat.disableFeatures) {
-    bLines.push(`  dism.exe /Image:"$MountDir" /Disable-Feature /FeatureName:"${f}" /Remove /NoRestart`);
+    bLines.push(`  & dism.exe "/Image:$MountDir" /Disable-Feature "/FeatureName:${f}" /Remove /NoRestart`);
   }
   for (const d of cfg.slipstream.driverFolders) {
-    bLines.push(`  dism.exe /Image:"$MountDir" /Add-Driver /Driver:"${d}" /Recurse${cfg.slipstream.forceUnsignedDrivers ? ' /ForceUnsigned' : ''}`);
+    bLines.push(`  & dism.exe "/Image:$MountDir" /Add-Driver "/Driver:${d}" /Recurse${cfg.slipstream.forceUnsignedDrivers ? ' /ForceUnsigned' : ''}`);
   }
   for (const u of cfg.slipstream.updatePackages) {
-    bLines.push(`  dism.exe /Image:"$MountDir" /Add-Package /PackagePath:"${u}"`);
+    bLines.push(`  & dism.exe "/Image:$MountDir" /Add-Package "/PackagePath:${u}"`);
   }
   bLines.push('');
   bLines.push("  Write-Host '==> [6/8] Applying offline registry tweaks' -ForegroundColor Cyan");
   bLines.push("  & (Join-Path $ScriptRoot 'offline-registry.ps1') -MountDir $MountDir");
   if (cfg.debloat.cleanupComponentStore) {
-    bLines.push('  dism.exe /Image:"$MountDir" /Cleanup-Image /StartComponentCleanup /ResetBase');
+    bLines.push('  & dism.exe "/Image:$MountDir" /Cleanup-Image /StartComponentCleanup /ResetBase');
   }
   bLines.push('');
   bLines.push("  Write-Host '==> [7/8] Committing WIM changes' -ForegroundColor Cyan");
-  bLines.push('  dism.exe /Unmount-Wim /MountDir:"$MountDir" /Commit');
+  bLines.push('  & dism.exe /Unmount-Wim "/MountDir:$MountDir" /Commit');
+  bLines.push('  if ($LASTEXITCODE -ne 0) { throw "DISM /Unmount-Wim /Commit failed with exit code $LASTEXITCODE" }');
   bLines.push('} catch {');
-  bLines.push('  dism.exe /Unmount-Wim /MountDir:"$MountDir" /Discard');
+  bLines.push('  & dism.exe /Unmount-Wim "/MountDir:$MountDir" /Discard');
   bLines.push('  throw');
   bLines.push('}');
   bLines.push('');
   if (cfg.source.exportCompression === 'recovery') {
-    bLines.push('dism.exe /Export-Image /SourceImageFile:"$WorkWim" /SourceIndex:1 /DestinationImageFile:(Join-Path $IsoExtract \'sources\\install.esd\') /Compress:recovery /CheckIntegrity');
+    bLines.push("$FinalImage = Join-Path $IsoExtract 'sources\\install.esd'");
+    bLines.push('& dism.exe /Export-Image "/SourceImageFile:$WorkWim" /SourceIndex:1 "/DestinationImageFile:$FinalImage" /Compress:recovery /CheckIntegrity');
   } else {
-    bLines.push(`dism.exe /Export-Image /SourceImageFile:"$WorkWim" /SourceIndex:1 /DestinationImageFile:(Join-Path $IsoExtract 'sources\\install.wim') /Compress:${cfg.source.exportCompression} /CheckIntegrity`);
+    bLines.push("$FinalImage = Join-Path $IsoExtract 'sources\\install.wim'");
+    bLines.push(`& dism.exe /Export-Image "/SourceImageFile:$WorkWim" /SourceIndex:1 "/DestinationImageFile:$FinalImage" /Compress:${cfg.source.exportCompression} /CheckIntegrity`);
   }
+  bLines.push('if ($LASTEXITCODE -ne 0) { throw "Final WIM/ESD export failed with exit code $LASTEXITCODE" }');
   if (cfg.unattend.enabled) {
     bLines.push("Copy-Item (Join-Path $ScriptRoot 'autounattend.xml') (Join-Path $IsoExtract 'autounattend.xml') -Force");
   }
@@ -576,9 +591,10 @@ export function generateArtifactsLocal(cfg: ProjectConfig): GeneratedArtifacts {
   bLines.push("Write-Host '==> [8/8] Mastering bootable BIOS + UEFI ISO via oscdimg' -ForegroundColor Cyan");
   bLines.push("$Etfs = Join-Path $IsoExtract 'boot\\etfsboot.com'");
   bLines.push(`$Efi  = Join-Path $IsoExtract 'efi\\microsoft\\boot\\${efiBin}'`);
-  bLines.push('if (-not (Test-Path $Efi)) { $Efi = Join-Path $IsoExtract \'efi\\microsoft\\boot\\efisys.bin\' }');
-  bLines.push('$BootData = "2#p0,e,b`"$Etfs`"#pEF,e,b`"$Efi`""');
-  bLines.push('& oscdimg.exe -m -o -u2 -udfver102 -l"$VolumeLabel" "-bootdata:$BootData" "$IsoExtract" "$OutputIso"');
+  bLines.push("if (-not (Test-Path $Efi)) { $Efi = Join-Path $IsoExtract 'efi\\microsoft\\boot\\efisys.bin' }");
+  bLines.push('$OscArgs = "-m -o -u2 -udfver102 -l`"$VolumeLabel`" -bootdata:2#p0,e,b`"$Etfs`"#pEF,e,b`"$Efi`" `"$IsoExtract`" `"$OutputIso`""');
+  bLines.push('$isoProc = Start-Process -FilePath $Oscdimg -ArgumentList $OscArgs -NoNewWindow -Wait -PassThru');
+  bLines.push('if ($isoProc.ExitCode -ne 0) { throw "oscdimg.exe failed with exit code $($isoProc.ExitCode)" }');
   bLines.push('Write-Host "[WinForge] Custom ISO built successfully: $OutputIso" -ForegroundColor Green');
 
   return {

@@ -249,20 +249,22 @@ pub fn generate_offline_registry_ps1(cfg: &ProjectConfig) -> String {
         "$ErrorActionPreference = 'Stop'".to_string(),
         "Write-Host \"[WinForge] Loading offline registry hives from $MountDir...\"".to_string(),
         String::new(),
-        "reg load HKLM\\WIM_SOFTWARE \"$MountDir\\Windows\\System32\\config\\SOFTWARE\" | Out-Null"
-            .to_string(),
-        "reg load HKLM\\WIM_SYSTEM   \"$MountDir\\Windows\\System32\\config\\SYSTEM\" | Out-Null"
-            .to_string(),
-        "reg load HKLM\\WIM_DEFAULT  \"$MountDir\\Users\\Default\\NTUSER.DAT\" | Out-Null"
-            .to_string(),
+        "function Invoke-Reg([string]$CmdLine) {".to_string(),
+        "  $p = Start-Process -FilePath 'reg.exe' -ArgumentList $CmdLine -NoNewWindow -Wait -PassThru".to_string(),
+        "  if ($p.ExitCode -ne 0) { throw \"reg.exe failed (exit $($p.ExitCode)): $CmdLine\" }".to_string(),
+        "}".to_string(),
+        String::new(),
+        "Invoke-Reg \"load HKLM\\WIM_SOFTWARE `\"$MountDir\\Windows\\System32\\config\\SOFTWARE`\"\"".to_string(),
+        "Invoke-Reg \"load HKLM\\WIM_SYSTEM `\"$MountDir\\Windows\\System32\\config\\SYSTEM`\"\"".to_string(),
+        "Invoke-Reg \"load HKLM\\WIM_DEFAULT `\"$MountDir\\Users\\Default\\NTUSER.DAT`\"\"".to_string(),
         String::new(),
         "try {".to_string(),
     ];
 
     if cfg.debloat.remove_onedrive {
-        lines.push("  # Remove OneDriveSetup from Default User Run key".into());
+        lines.push("  # Remove OneDriveSetup from Default User Run key (ignore if already absent)".into());
         lines.push(
-            "  reg delete \"HKLM\\WIM_DEFAULT\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\" /v OneDriveSetup /f 2>$null | Out-Null".into(),
+            "  Start-Process -FilePath 'reg.exe' -ArgumentList 'delete \"HKLM\\WIM_DEFAULT\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\" /v OneDriveSetup /f' -NoNewWindow -Wait | Out-Null".into(),
         );
     }
 
@@ -276,12 +278,12 @@ pub fn generate_offline_registry_ps1(cfg: &ProjectConfig) -> String {
             let full_key = format!("HKLM\\WIM_{}\\{}", op.hive, op.key);
             if op.name.is_empty() {
                 lines.push(format!(
-                    "  reg add \"{}\" /ve /t {} /d \"{}\" /f | Out-Null",
+                    "  Invoke-Reg 'add \"{}\" /ve /t {} /d \"{}\" /f'",
                     full_key, op.reg_type, op.value
                 ));
             } else {
                 lines.push(format!(
-                    "  reg add \"{}\" /v \"{}\" /t {} /d \"{}\" /f | Out-Null",
+                    "  Invoke-Reg 'add \"{}\" /v \"{}\" /t {} /d \"{}\" /f'",
                     full_key, op.name, op.reg_type, op.value
                 ));
             }
@@ -290,10 +292,10 @@ pub fn generate_offline_registry_ps1(cfg: &ProjectConfig) -> String {
 
     lines.push("} finally {".into());
     lines.push("  [GC]::Collect()".into());
-    lines.push("  Start-Sleep -Seconds 1".into());
-    lines.push("  reg unload HKLM\\WIM_DEFAULT  | Out-Null".into());
-    lines.push("  reg unload HKLM\\WIM_SYSTEM   | Out-Null".into());
-    lines.push("  reg unload HKLM\\WIM_SOFTWARE | Out-Null".into());
+    lines.push("  Start-Sleep -Seconds 2".into());
+    lines.push("  Start-Process -FilePath 'reg.exe' -ArgumentList 'unload HKLM\\WIM_DEFAULT'  -NoNewWindow -Wait | Out-Null".into());
+    lines.push("  Start-Process -FilePath 'reg.exe' -ArgumentList 'unload HKLM\\WIM_SYSTEM'   -NoNewWindow -Wait | Out-Null".into());
+    lines.push("  Start-Process -FilePath 'reg.exe' -ArgumentList 'unload HKLM\\WIM_SOFTWARE' -NoNewWindow -Wait | Out-Null".into());
     lines.push("  Write-Host '[WinForge] Offline registry hives unloaded cleanly.'".into());
     lines.push("}".into());
 
@@ -358,24 +360,29 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
         "Write-Host '==> [2/8] Extracting Windows ISO' -ForegroundColor Cyan".to_string(),
         "$disk = Mount-DiskImage -ImagePath $SourcePath -PassThru".to_string(),
         "try {".to_string(),
-        "  $drive = ($disk | Get-Volume).DriveLetter + ':\\'".to_string(),
+        "  $dl = ($disk | Get-Volume | Select-Object -First 1).DriveLetter".to_string(),
+        "  if (-not $dl) { Start-Sleep -Milliseconds 500; $dl = ($disk | Get-Volume | Select-Object -First 1).DriveLetter }".to_string(),
+        "  $drive = $dl + ':\\'".to_string(),
         "  robocopy $drive $IsoExtract /E /R:1 /W:1 /NFL /NDL | Out-Null".to_string(),
+        "  if ($LASTEXITCODE -ge 8) { throw \"robocopy failed with exit code $LASTEXITCODE\" }".to_string(),
         "} finally {".to_string(),
         "  Dismount-DiskImage -ImagePath $SourcePath | Out-Null".to_string(),
         "}".to_string(),
-        "Get-ChildItem -Path $IsoExtract -Recurse | ForEach-Object { $_.IsReadOnly = $false }"
-            .to_string(),
+        "Get-ChildItem -Path $IsoExtract -Recurse -File -Force | ForEach-Object { $_.IsReadOnly = $false }".to_string(),
         String::new(),
         "Write-Host '==> [3/8] Exporting selected edition index (and converting ESD -> WIM if needed)' -ForegroundColor Cyan".to_string(),
         "$SrcWim = Join-Path $IsoExtract 'sources\\install.wim'".to_string(),
         "$SrcEsd = Join-Path $IsoExtract 'sources\\install.esd'".to_string(),
         "$ActiveSource = if (Test-Path $SrcWim) { $SrcWim } else { $SrcEsd }".to_string(),
         "$WorkWim = Join-Path $WorkDir 'install_work.wim'".to_string(),
-        "dism.exe /Export-Image /SourceImageFile:\"$ActiveSource\" /SourceIndex:$ImageIndex /DestinationImageFile:\"$WorkWim\" /Compress:max /CheckIntegrity".to_string(),
+        "Remove-Item -Force -ErrorAction SilentlyContinue $WorkWim".to_string(),
+        "& dism.exe /Export-Image \"/SourceImageFile:$ActiveSource\" \"/SourceIndex:$ImageIndex\" \"/DestinationImageFile:$WorkWim\" /Compress:max /CheckIntegrity".to_string(),
+        "if ($LASTEXITCODE -ne 0) { throw \"DISM /Export-Image failed with exit code $LASTEXITCODE\" }".to_string(),
         "Remove-Item -Force -ErrorAction SilentlyContinue $SrcWim, $SrcEsd".to_string(),
         String::new(),
         "Write-Host '==> [4/8] Mounting WIM image via DISM' -ForegroundColor Cyan".to_string(),
-        "dism.exe /Mount-Wim /WimFile:\"$WorkWim\" /Index:1 /MountDir:\"$MountDir\"".to_string(),
+        "& dism.exe /Mount-Wim \"/WimFile:$WorkWim\" /Index:1 \"/MountDir:$MountDir\"".to_string(),
+        "if ($LASTEXITCODE -ne 0) { throw \"DISM /Mount-Wim failed with exit code $LASTEXITCODE\" }".to_string(),
         String::new(),
         "try {".to_string(),
         "  Write-Host '==> [5/8] Applying debloat, features, drivers, and monthly updates' -ForegroundColor Cyan".to_string(),
@@ -400,13 +407,21 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
 
     for feat in &cfg.debloat.enable_features {
         lines.push(format!(
-            "  dism.exe /Image:\"$MountDir\" /Enable-Feature /FeatureName:\"{}\" /All /NoRestart",
+            "  & dism.exe \"/Image:$MountDir\" /Enable-Feature \"/FeatureName:{}\" /All /NoRestart",
+            feat
+        ));
+        lines.push(format!(
+            "  if ($LASTEXITCODE -ne 0) {{ Write-Warning \"Enable-Feature {} returned exit code $LASTEXITCODE\" }}",
             feat
         ));
     }
     for feat in &cfg.debloat.disable_features {
         lines.push(format!(
-            "  dism.exe /Image:\"$MountDir\" /Disable-Feature /FeatureName:\"{}\" /Remove /NoRestart",
+            "  & dism.exe \"/Image:$MountDir\" /Disable-Feature \"/FeatureName:{}\" /Remove /NoRestart",
+            feat
+        ));
+        lines.push(format!(
+            "  if ($LASTEXITCODE -ne 0) {{ Write-Warning \"Disable-Feature {} skipped or not present (exit $LASTEXITCODE)\" }}",
             feat
         ));
     }
@@ -418,15 +433,19 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
             ""
         };
         lines.push(format!(
-            "  dism.exe /Image:\"$MountDir\" /Add-Driver /Driver:\"{}\" /Recurse{}",
+            "  & dism.exe \"/Image:$MountDir\" /Add-Driver \"/Driver:{}\" /Recurse{}",
             drv, unsigned
         ));
     }
 
     for pkg in &cfg.slipstream.update_packages {
         lines.push(format!(
-            "  dism.exe /Image:\"$MountDir\" /Add-Package /PackagePath:\"{}\"",
+            "  & dism.exe \"/Image:$MountDir\" /Add-Package \"/PackagePath:{}\"",
             pkg
+        ));
+        lines.push(format!(
+            "  if ($LASTEXITCODE -ne 0) {{ throw \"DISM /Add-Package failed for {} (exit $LASTEXITCODE)\" }}",
+            ps_escape(pkg)
         ));
     }
 
@@ -436,34 +455,41 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
 
     if cfg.debloat.cleanup_component_store {
         lines.push(
-            "  dism.exe /Image:\"$MountDir\" /Cleanup-Image /StartComponentCleanup /ResetBase"
+            "  & dism.exe \"/Image:$MountDir\" /Cleanup-Image /StartComponentCleanup /ResetBase"
                 .into(),
+        );
+        lines.push(
+            "  if ($LASTEXITCODE -ne 0) { Write-Warning \"StartComponentCleanup returned $LASTEXITCODE (expected if cumulative updates are pending online boot); continuing.\" }".into(),
         );
     }
 
     lines.push(String::new());
     lines.push("  Write-Host '==> [7/8] Committing WIM changes' -ForegroundColor Cyan".into());
-    lines.push("  dism.exe /Unmount-Wim /MountDir:\"$MountDir\" /Commit".into());
+    lines.push("  & dism.exe /Unmount-Wim \"/MountDir:$MountDir\" /Commit".into());
+    lines.push("  if ($LASTEXITCODE -ne 0) { throw \"DISM /Unmount-Wim /Commit failed with exit code $LASTEXITCODE\" }".into());
     lines.push("} catch {".into());
     lines.push("  Write-Warning 'Build failed; discarding mounted WIM to leave host clean...'".into());
-    lines.push("  dism.exe /Unmount-Wim /MountDir:\"$MountDir\" /Discard".into());
+    lines.push("  & dism.exe /Unmount-Wim \"/MountDir:$MountDir\" /Discard".into());
     lines.push("  throw".into());
     lines.push("}".into());
     lines.push(String::new());
 
     if cfg.source.export_compression == "recovery" {
         lines.push("# Export final compressed install.esd (LZMS recovery compression)".into());
-        lines.push("dism.exe /Export-Image /SourceImageFile:\"$WorkWim\" /SourceIndex:1 /DestinationImageFile:(Join-Path $IsoExtract 'sources\\install.esd') /Compress:recovery /CheckIntegrity".into());
+        lines.push("$FinalImage = Join-Path $IsoExtract 'sources\\install.esd'".into());
+        lines.push("& dism.exe /Export-Image \"/SourceImageFile:$WorkWim\" /SourceIndex:1 \"/DestinationImageFile:$FinalImage\" /Compress:recovery /CheckIntegrity".into());
     } else {
         lines.push(format!(
             "# Optimize and export final install.wim (compress: {})",
             compress_flag
         ));
+        lines.push("$FinalImage = Join-Path $IsoExtract 'sources\\install.wim'".into());
         lines.push(format!(
-            "dism.exe /Export-Image /SourceImageFile:\"$WorkWim\" /SourceIndex:1 /DestinationImageFile:(Join-Path $IsoExtract 'sources\\install.wim') /Compress:{} /CheckIntegrity",
+            "& dism.exe /Export-Image \"/SourceImageFile:$WorkWim\" /SourceIndex:1 \"/DestinationImageFile:$FinalImage\" /Compress:{} /CheckIntegrity",
             compress_flag
         ));
     }
+    lines.push("if ($LASTEXITCODE -ne 0) { throw \"Final WIM/ESD export failed with exit code $LASTEXITCODE\" }".into());
     lines.push(String::new());
 
     lines.push("# Copy autounattend.xml and $OEM$ post-install scripts into ISO tree".into());
@@ -515,8 +541,10 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
     );
     lines.push("$Oscdimg = @(".into());
     lines.push("  'oscdimg.exe',".into());
-    lines.push("  'C:\\Program Files (x86)\\Windows Kits\\10\\Assessment and Deployment Kit\\Deployment Tools\\amd64\\Oscdimg\\oscdimg.exe'".into());
-    lines.push(") | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue } | Select-Object -First 1".into());
+    lines.push("  'C:\\Program Files (x86)\\Windows Kits\\10\\Assessment and Deployment Kit\\Deployment Tools\\amd64\\Oscdimg\\oscdimg.exe',".into());
+    lines.push("  'C:\\Program Files (x86)\\Windows Kits\\10\\Assessment and Deployment Kit\\Deployment Tools\\x86\\Oscdimg\\oscdimg.exe',".into());
+    lines.push("  'C:\\Program Files (x86)\\Windows Kits\\10\\Assessment and Deployment Kit\\Deployment Tools\\arm64\\Oscdimg\\oscdimg.exe'".into());
+    lines.push(") | Where-Object { (Test-Path $_) -or (Get-Command $_ -ErrorAction SilentlyContinue) } | Select-Object -First 1".into());
     lines.push(
         "if (-not $Oscdimg) { throw 'oscdimg.exe not found. Install Windows ADK Deployment Tools.' }"
             .into(),
@@ -530,8 +558,9 @@ pub fn generate_build_script_ps1(cfg: &ProjectConfig) -> String {
         "if (-not (Test-Path $Efi)) { $Efi = Join-Path $IsoExtract 'efi\\microsoft\\boot\\efisys.bin' }"
             .into(),
     );
-    lines.push("$BootData = \"2#p0,e,b`\"$Etfs`\"#pEF,e,b`\"$Efi`\"\"".into());
-    lines.push("& $Oscdimg -m -o -u2 -udfver102 -l\"$VolumeLabel\" \"-bootdata:$BootData\" \"$IsoExtract\" \"$OutputIso\"".into());
+    lines.push("$OscArgs = \"-m -o -u2 -udfver102 -l`\"$VolumeLabel`\" -bootdata:2#p0,e,b`\"$Etfs`\"#pEF,e,b`\"$Efi`\" `\"$IsoExtract`\" `\"$OutputIso`\"\"".into());
+    lines.push("$isoProc = Start-Process -FilePath $Oscdimg -ArgumentList $OscArgs -NoNewWindow -Wait -PassThru".into());
+    lines.push("if ($isoProc.ExitCode -ne 0) { throw \"oscdimg.exe failed with exit code $($isoProc.ExitCode)\" }".into());
     lines.push(String::new());
     lines.push(
         "Write-Host \"[WinForge] Custom ISO built successfully: $OutputIso\" -ForegroundColor Green"
