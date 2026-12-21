@@ -167,25 +167,28 @@ pub fn generate_first_logon_ps1(cfg: &ProjectConfig) -> String {
         lines.push("$OfficeDir = Join-Path $env:SystemRoot 'Setup\\Office'".into());
         lines.push("$OfficeXml = Join-Path $OfficeDir 'office-config.xml'".into());
         lines.push("if (Test-Path $OfficeXml) {".into());
-        lines.push("  Write-Host '[WinForge] Downloading Microsoft Office Deployment Tool (ODT)...'".into());
+        lines.push("  Write-Host '[WinForge] Downloading Microsoft Office Deployment Tool (setup.exe)...'".into());
         lines.push("  $OdtWork = Join-Path $env:TEMP 'WinForgeODT'".into());
         lines.push("  New-Item -ItemType Directory -Force -Path $OdtWork | Out-Null".into());
         lines.push("  try {".into());
-        lines.push("    $odtInstaller = Join-Path $OdtWork 'odt.exe'".into());
-        lines.push("    try { Invoke-WebRequest -UseBasicParsing -Uri 'https://go.microsoft.com/fwlink/?LinkID=829801' -OutFile $odtInstaller } catch {".into());
+        lines.push("    $ProgressPreference = 'SilentlyContinue'".into());
+        lines.push("    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12".into());
+        lines.push("    $setupExe = Join-Path $OdtWork 'setup.exe'".into());
+        lines.push("    try { Invoke-WebRequest -UseBasicParsing -Uri 'https://officecdn.microsoft.com/pr/wsus/setup.exe' -OutFile $setupExe } catch {}".into());
+        lines.push("    if (-not ((Test-Path $setupExe) -and (Get-Item $setupExe).Length -gt 500KB)) {".into());
         lines.push("      $page = Invoke-WebRequest -UseBasicParsing -Uri 'https://www.microsoft.com/en-us/download/details.aspx?id=49117'".into());
         lines.push("      $odtUrl = ([regex]::Match($page.Content, 'https://download\\.microsoft\\.com/download/[^\"''\\s]+officedeploymenttool[^\"''\\s]+\\.exe')).Value".into());
-        lines.push("      if ($odtUrl) { Invoke-WebRequest -UseBasicParsing -Uri $odtUrl -OutFile $odtInstaller }".into());
-        lines.push("    }".into());
-        lines.push("    if (Test-Path $odtInstaller) {".into());
-        lines.push("      Start-Process -FilePath $odtInstaller -ArgumentList \"/extract:`\"$OdtWork`\" /quiet\" -Wait".into());
-        lines.push("      $setupExe = Join-Path $OdtWork 'setup.exe'".into());
-        lines.push("      if (Test-Path $setupExe) {".into());
-        lines.push("        Write-Host '[WinForge] Installing Microsoft 365 Apps silently...'".into());
-        lines.push("        Start-Process -FilePath $setupExe -ArgumentList \"/configure `\"$OfficeXml`\"\" -Wait".into());
+        lines.push("      if ($odtUrl) {".into());
+        lines.push("        $odtInstaller = Join-Path $OdtWork 'odt.exe'".into());
+        lines.push("        Invoke-WebRequest -UseBasicParsing -Uri $odtUrl -OutFile $odtInstaller".into());
+        lines.push("        Start-Process -FilePath $odtInstaller -ArgumentList \"/extract:`\"$OdtWork`\" /quiet\" -Wait".into());
         lines.push("      }".into());
+        lines.push("    }".into());
+        lines.push("    if ((Test-Path $setupExe) -and (Get-Item $setupExe).Length -gt 500KB) {".into());
+        lines.push("      Write-Host '[WinForge] Installing Microsoft 365 Apps silently...'".into());
+        lines.push("      Start-Process -FilePath $setupExe -ArgumentList \"/configure `\"$OfficeXml`\"\" -Wait".into());
         lines.push("    } else {".into());
-        lines.push("      Write-Warning '[WinForge] Could not download ODT; ensure internet access is active.'".into());
+        lines.push("      Write-Warning '[WinForge] Could not download ODT setup.exe; ensure internet access is active.'".into());
         lines.push("    }".into());
         lines.push("  } catch {".into());
         lines.push("    Write-Warning \"[WinForge] Microsoft 365 online install failed: $_\"".into());
@@ -662,6 +665,8 @@ pub fn generate_stage_offline_payloads_ps1(cfg: &ProjectConfig) -> String {
         format!("  [string]$WorkDir    = '{}'", ps_escape(work_dir)),
         ")".to_string(),
         "$ErrorActionPreference = 'Stop'".to_string(),
+        "$ProgressPreference = 'SilentlyContinue'".to_string(),
+        "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12".to_string(),
         "$ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path".to_string(),
         "if (-not (Test-Path $IsoExtract)) { throw \"Extracted ISO directory not found: $IsoExtract\" }".to_string(),
         String::new(),
@@ -702,22 +707,39 @@ pub fn generate_stage_offline_payloads_ps1(cfg: &ProjectConfig) -> String {
 
         if cfg.office.install_mode == "offline_iso" {
             lines.push("$OfficeDataDir = Join-Path $OemOffice 'Office\\Data'".into());
+            lines.push("$SetupExe = Join-Path $OemOffice 'setup.exe'".into());
+            lines.push("function Test-ValidPe([string]$p) { if (-not (Test-Path $p)) { return $false }; $fi = Get-Item $p; if ($fi.Length -lt 500KB) { return $false }; $fs = [System.IO.File]::OpenRead($p); try { $b1 = $fs.ReadByte(); $b2 = $fs.ReadByte(); return ($b1 -eq 0x4D -and $b2 -eq 0x5A) } finally { $fs.Dispose() } }".into());
             lines.push("$ExistingMb = 0".into());
             lines.push("if (Test-Path $OfficeDataDir) { $ExistingMb = [math]::Round(((Get-ChildItem -Path $OfficeDataDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum / 1MB), 1) }".into());
-            lines.push("if ((Test-Path (Join-Path $OemOffice 'setup.exe')) -and ($ExistingMb -gt 100)) {".into());
+            lines.push("if ((Test-ValidPe $SetupExe) -and ($ExistingMb -gt 100)) {".into());
             lines.push("  Write-Host \"[WinForge] Reusing cached Microsoft 365 offline payload ($ExistingMb MB) already inside ISO\" -ForegroundColor Green".into());
             lines.push("} else {".into());
-            lines.push("  Write-Host '[WinForge] Downloading Microsoft Office Deployment Tool (ODT)...' -ForegroundColor Cyan".into());
-            lines.push("  $odtExe = Join-Path $WorkDir 'odt.exe'".into());
-            lines.push("  try { Invoke-WebRequest -UseBasicParsing -Uri 'https://go.microsoft.com/fwlink/?LinkID=829801' -OutFile $odtExe } catch {".into());
-            lines.push("    $page = Invoke-WebRequest -UseBasicParsing -Uri 'https://www.microsoft.com/en-us/download/details.aspx?id=49117'".into());
-            lines.push("    $odtUrl = ([regex]::Match($page.Content, 'https://download\\.microsoft\\.com/download/[^\"''\\s]+officedeploymenttool[^\"''\\s]+\\.exe')).Value".into());
-            lines.push("    if (-not $odtUrl) { throw 'Could not resolve Office Deployment Tool download link from Microsoft.' }".into());
-            lines.push("    Invoke-WebRequest -UseBasicParsing -Uri $odtUrl -OutFile $odtExe".into());
+            lines.push("  Write-Host '[WinForge] Downloading Microsoft Office Deployment Tool (setup.exe)...' -ForegroundColor Cyan".into());
+            lines.push("  Remove-Item -Force -ErrorAction SilentlyContinue $SetupExe".into());
+            lines.push("  # 1) Direct official Microsoft CDN setup.exe (signed, identical to extracted ODT)".into());
+            lines.push("  try { Invoke-WebRequest -UseBasicParsing -Uri 'https://officecdn.microsoft.com/pr/wsus/setup.exe' -OutFile $SetupExe } catch {}".into());
+            lines.push("  # 2) Fallback: scrape Microsoft Download Center id=49117 self-extractor".into());
+            lines.push("  if (-not (Test-ValidPe $SetupExe)) {".into());
+            lines.push("    Remove-Item -Force -ErrorAction SilentlyContinue $SetupExe".into());
+            lines.push("    $odtExe = Join-Path $WorkDir 'odt.exe'".into());
+            lines.push("    try {".into());
+            lines.push("      $page = Invoke-WebRequest -UseBasicParsing -Uri 'https://www.microsoft.com/en-us/download/details.aspx?id=49117'".into());
+            lines.push("      $odtUrl = ([regex]::Match($page.Content, 'https://download\\.microsoft\\.com/download/[^\"''\\s]+officedeploymenttool[^\"''\\s]+\\.exe')).Value".into());
+            lines.push("      if ($odtUrl) {".into());
+            lines.push("        Invoke-WebRequest -UseBasicParsing -Uri $odtUrl -OutFile $odtExe".into());
+            lines.push("        if (Test-ValidPe $odtExe) { Start-Process -FilePath $odtExe -ArgumentList \"/extract:`\"$OemOffice`\" /quiet\" -Wait }".into());
+            lines.push("      }".into());
+            lines.push("    } catch {}".into());
             lines.push("  }".into());
-            lines.push("  Start-Process -FilePath $odtExe -ArgumentList \"/extract:`\"$OemOffice`\" /quiet\" -Wait".into());
-            lines.push("  $SetupExe = Join-Path $OemOffice 'setup.exe'".into());
-            lines.push("  if (-not (Test-Path $SetupExe)) { throw 'ODT extraction did not produce setup.exe' }".into());
+            lines.push("  # 3) Fallback: winget download Microsoft.OfficeDeploymentTool".into());
+            lines.push("  if (-not (Test-ValidPe $SetupExe) -and (Get-Command winget -ErrorAction SilentlyContinue)) {".into());
+            lines.push("    $odtTmp = Join-Path $WorkDir 'odt_winget'".into());
+            lines.push("    New-Item -ItemType Directory -Force -Path $odtTmp | Out-Null".into());
+            lines.push("    & winget download --id Microsoft.OfficeDeploymentTool -e --accept-package-agreements --accept-source-agreements --disable-interactivity -d $odtTmp | Out-Null".into());
+            lines.push("    $wExe = Get-ChildItem -Path $odtTmp -Filter '*.exe' -File -ErrorAction SilentlyContinue | Select-Object -First 1".into());
+            lines.push("    if ($wExe) { Start-Process -FilePath $wExe.FullName -ArgumentList \"/extract:`\"$OemOffice`\" /quiet\" -Wait }".into());
+            lines.push("  }".into());
+            lines.push("  if (-not (Test-ValidPe $SetupExe)) { throw 'Failed to download valid Microsoft Office Deployment Tool setup.exe from Microsoft CDN or Download Center.' }".into());
             lines.push("  Write-Host '[WinForge] Pre-downloading full Microsoft 365 offline payload (~2.5 GB) into ISO — please wait...' -ForegroundColor Cyan".into());
             lines.push("  $dlProc = Start-Process -FilePath $SetupExe -ArgumentList '/download office-config.xml' -WorkingDirectory $OemOffice -NoNewWindow -PassThru".into());
             lines.push("  $lastMb = -1".into());
@@ -762,7 +784,7 @@ pub fn generate_stage_offline_payloads_ps1(cfg: &ProjectConfig) -> String {
         lines.push("    & winget download --id $id -e --architecture x64 --accept-package-agreements --accept-source-agreements --skip-license --disable-interactivity -d $pkgDir | Out-Null".into());
         lines.push("    $got = Get-ChildItem -Path $pkgDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\\.(msi|exe|msix|appx|msixbundle|appxbundle)$' } | Select-Object -First 1".into());
         lines.push("    if (-not $got) {".into());
-        lines.push("      & winget download --id $id -e --accept-package-agreements --accept-source-agreements --skip-license --disable-interactivity -d $pkgDir | Out-Null".into());
+        lines.push("      & winget download --id $id -e --accept-package-agreements --accept-source-agreements --disable-interactivity -d $pkgDir | Out-Null".into());
         lines.push("      $got = Get-ChildItem -Path $pkgDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\\.(msi|exe|msix|appx|msixbundle|appxbundle)$' } | Select-Object -First 1".into());
         lines.push("    }".into());
         lines.push("    if ($got) {".into());
