@@ -65,70 +65,81 @@ async fn run_streaming_cmd(
     let app_out = app.clone();
     let out_task = tokio::spawn(async move {
         if let Some(stream) = stdout {
-            let mut reader = BufReader::new(stream).lines();
+            let mut reader = BufReader::new(stream);
+            let mut buf = Vec::with_capacity(512);
             let mut last_bucket: i32 = -1;
-            while let Ok(Some(line)) = reader.next_line().await {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                // Detect live build stage headers (`==> [N/8] ...`) and emit structured progress events
-                if let Some(rest) = trimmed.strip_prefix("==> [") {
-                    if let Some((nums, label_part)) = rest.split_once(']') {
-                        if let Some((n_str, tot_str)) = nums.split_once('/') {
-                            if let (Ok(step_n), Ok(tot_n)) = (n_str.parse::<usize>(), tot_str.parse::<usize>()) {
-                                let label = label_part.trim();
-                                let pct: u8 = match step_n {
-                                    1 => 8,
-                                    2 => 16,
-                                    3 => 28,
-                                    4 => 42,
-                                    5 => 56,
-                                    6 => 76,
-                                    7 => 85,
-                                    8 => 94,
-                                    _ => 50,
-                                };
-                                emit_progress(
-                                    &app_out,
-                                    step_n,
-                                    tot_n,
-                                    &format!("stage-{}", step_n),
-                                    &format!("Phase {}/{}: {}", step_n, tot_n, label),
-                                    pct,
-                                    "running",
-                                );
-                            }
-                        }
-                    }
-                }
-                // Collapse noisy DISM progress bar frames (`[==== 23.0% ====]`) to 20% intervals (including deduplicating 100.0%)
-                if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.contains('%') {
-                    let pct_num: Option<f32> = trimmed
-                        .split('%')
-                        .next()
-                        .and_then(|lhs| {
-                            let digits: String = lhs
-                                .chars()
-                                .rev()
-                                .take_while(|c| c.is_ascii_digit() || *c == '.')
-                                .collect::<String>()
-                                .chars()
-                                .rev()
-                                .collect();
-                            digits.parse::<f32>().ok()
-                        });
-                    if let Some(p) = pct_num {
-                        let bucket = (p / 10.0).floor() as i32;
-                        if bucket == last_bucket {
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf).await {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        let line = String::from_utf8_lossy(&buf);
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
                             continue;
                         }
-                        last_bucket = bucket;
+                        // Detect live build stage headers (`==> [N/8] ...`) and emit structured progress events
+                        if let Some(rest) = trimmed.strip_prefix("==> [") {
+                            if let Some((nums, label_part)) = rest.split_once(']') {
+                                if let Some((n_str, tot_str)) = nums.split_once('/') {
+                                    if let (Ok(step_n), Ok(tot_n)) =
+                                        (n_str.parse::<usize>(), tot_str.parse::<usize>())
+                                    {
+                                        let label = label_part.trim();
+                                        let pct: u8 = match step_n {
+                                            1 => 8,
+                                            2 => 16,
+                                            3 => 28,
+                                            4 => 42,
+                                            5 => 56,
+                                            6 => 76,
+                                            7 => 85,
+                                            8 => 94,
+                                            _ => 50,
+                                        };
+                                        emit_progress(
+                                            &app_out,
+                                            step_n,
+                                            tot_n,
+                                            &format!("stage-{}", step_n),
+                                            &format!("Phase {}/{}: {}", step_n, tot_n, label),
+                                            pct,
+                                            "running",
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        // Collapse noisy DISM progress bar frames (`[==== 23.0% ====]`) to 10% intervals
+                        if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.contains('%') {
+                            let pct_num: Option<f32> = trimmed
+                                .split('%')
+                                .next()
+                                .and_then(|lhs| {
+                                    let digits: String = lhs
+                                        .chars()
+                                        .rev()
+                                        .take_while(|c| c.is_ascii_digit() || *c == '.')
+                                        .collect::<String>()
+                                        .chars()
+                                        .rev()
+                                        .collect();
+                                    digits.parse::<f32>().ok()
+                                });
+                            if let Some(p) = pct_num {
+                                let bucket = (p / 10.0).floor() as i32;
+                                if bucket == last_bucket {
+                                    continue;
+                                }
+                                last_bucket = bucket;
+                            }
+                        } else {
+                            last_bucket = -1;
+                        }
+                        emit_log(&app_out, "info", trimmed);
                     }
-                } else {
-                    last_bucket = -1;
+                    Err(_) => break,
                 }
-                emit_log(&app_out, "info", trimmed);
             }
         }
     });
@@ -136,10 +147,20 @@ async fn run_streaming_cmd(
     let app_err = app.clone();
     let err_task = tokio::spawn(async move {
         if let Some(stream) = stderr {
-            let mut reader = BufReader::new(stream).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                if !line.trim().is_empty() {
-                    emit_log(&app_err, "warn", line);
+            let mut reader = BufReader::new(stream);
+            let mut buf = Vec::with_capacity(512);
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf).await {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        let line = String::from_utf8_lossy(&buf);
+                        let trimmed = line.trim();
+                        if !trimmed.is_empty() {
+                            emit_log(&app_err, "warn", trimmed);
+                        }
+                    }
+                    Err(_) => break,
                 }
             }
         }

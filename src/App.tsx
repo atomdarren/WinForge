@@ -630,7 +630,7 @@ export function App() {
           <span className="atom-tool-chip">
             <span className={`status-dot ${imapiReady ? 'ok' : 'warn'}`} /> IMAPI2
           </span>
-          <span className="atom-version-label">Atom IT WinForge v0.3.2</span>
+          <span className="atom-version-label">Atom IT WinForge v0.3.3</span>
         </div>
 
         <div className="atom-footer-right">
